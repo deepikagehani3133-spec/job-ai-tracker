@@ -14,7 +14,7 @@ use Laravel\Sanctum\HasApiTokens;
 class User extends Authenticatable
 {
     /** @use HasFactory<\Database\Factories\UserFactory> */
-    use HasFactory, Notifiable, HasApiTokens;
+    use HasFactory, Notifiable, HasApiTokens, SoftDeletes;
 
     /**
      * The attributes that are mass assignable.
@@ -28,6 +28,9 @@ class User extends Authenticatable
         'role_id',
         'avatar',
         'bio',
+        'phone',
+        'is_active',
+        'last_login_at',
     ];
 
     /**
@@ -50,6 +53,8 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'is_active' => 'boolean',
+            'last_login_at' => 'datetime',
         ];
     }
 
@@ -74,9 +79,34 @@ class User extends Authenticatable
         return $this->hasMany(UserSetting::class);
     }
 
+    public function resumeAnalyses(): HasMany
+    {
+        return $this->hasMany(ResumeAnalysis::class);
+    }
+
+    public function answerEvaluations(): HasMany
+    {
+        return $this->hasMany(AnswerEvaluation::class);
+    }
+
+    public function mockInterviews(): HasMany
+    {
+        return $this->hasMany(MockInterview::class);
+    }
+
+    public function coverLetters(): HasMany
+    {
+        return $this->hasMany(CoverLetter::class);
+    }
+
+    public function isAdmin(): bool
+    {
+        return $this->role?->slug === 'admin';
+    }
+
     public function hasPermission(string $permission): bool
     {
-        if ($this->role?->slug === 'admin') {
+        if ($this->isAdmin()) {
             return true;
         }
 

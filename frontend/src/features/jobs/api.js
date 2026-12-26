@@ -39,7 +39,36 @@ export async function archiveJob(id) {
     return res.data.data ?? res.data;
 }
 
+export async function restoreJob(id) {
+    const res = await api.post(`/jobs/${id}/restore`);
+    return res.data.data ?? res.data;
+}
+
 export async function bulkDeleteJobs(ids) {
     const res = await api.post("/jobs/bulk-delete", { ids });
     return res.data;
+}
+
+export async function exportJobsCsv() {
+    const res = await api.get("/jobs/export", { responseType: "blob" });
+    const url = window.URL.createObjectURL(new Blob([res.data], { type: "text/csv" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `tracked-jobs-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+}
+
+export async function downloadJobIcs(jobId, filename = "interview.ics") {
+    const res = await api.get(`/jobs/${jobId}/ics`, { responseType: "blob" });
+    const url = window.URL.createObjectURL(new Blob([res.data], { type: "text/calendar" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
 }

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Job AI Tracker Clipper</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Job AI Tracker</h1>
+      <p>Save current job posting</p>
+    </header>
+
+    <details id="config-panel">
+      <summary>API Settings</summary>
+      <label>
+        API Base URL
+        <input id="apiUrl" type="url" placeholder="http://127.0.0.1:8000/api" />
+      </label>
+      <label>
+        Bearer Token (Sanctum)
+        <input id="token" type="password" placeholder="Paste your API token" />
+      </label>
+      <button id="saveConfig" type="button" class="secondary">Save Settings</button>
+    </details>
+
+    <form id="jobForm">
+      <label>
+        Company *
+        <input id="company" required placeholder="e.g., Stripe" />
+      </label>
+      <label>
+        Role *
+        <input id="role" required placeholder="e.g., Backend Engineer" />
+      </label>
+      <label>
+        Location
+        <input id="location" placeholder="e.g., Remote" />
+      </label>
+      <label>
+        Job URL
+        <input id="sourceUrl" type="url" placeholder="https://..." />
+      </label>
+      <label>
+        Notes
+        <textarea id="notes" rows="3" placeholder="Optional notes or referral info"></textarea>
+      </label>
+      <button id="submitBtn" type="submit">Save Job</button>
+    </form>
+
+    <div id="status" role="status"></div>
+    <script src="popup.js"></script>
+  </body>
+</html>

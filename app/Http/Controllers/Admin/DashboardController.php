@@ -86,6 +86,7 @@ class DashboardController extends Controller
                 'company' => $j->company,
                 'role' => $j->role,
                 'status' => $j->status?->value,
+                'applied_at' => $j->applied_at?->toDateString(),
                 'user' => $j->user?->only(['id', 'name', 'email']),
                 'created_at' => $j->created_at?->toISOString(),
             ]);

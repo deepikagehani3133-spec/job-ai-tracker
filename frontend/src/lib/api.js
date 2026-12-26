@@ -54,40 +54,4 @@ api.interceptors.response.use(
     }
 );
 
-// --- Global defaults ---
-// Apply the same token attachment + error normalization to the bare `axios`
-// import used by other pages, so the rest of the app keeps working
-// without each page needing to import `api`.
-axios.defaults.baseURL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api";
-axios.defaults.headers.common["Accept"] = "application/json";
-axios.defaults.headers.common["Content-Type"] = "application/json";
-
-axios.interceptors.request.use((config) => {
-    const token = localStorage.getItem("token");
-    if (token) {
-        config.headers = config.headers || {};
-        config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-});
-
-axios.interceptors.response.use(
-    (response) => response,
-    (error) => {
-        const status = error.response?.status;
-        const data = error.response?.data;
-
-        if (status === 401) {
-            localStorage.removeItem("token");
-            localStorage.removeItem("user");
-            if (!window.location.pathname.startsWith("/login")) {
-                window.location.href = "/login";
-            }
-        } else if (data?.message) {
-            error.message = data.message;
-        }
-        return Promise.reject(error);
-    }
-);
-
 export default api;

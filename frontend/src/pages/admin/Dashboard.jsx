@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import {
   BarChart,
-  // FaBarChart,
   Bar,
   XAxis,
   YAxis,
@@ -10,8 +9,6 @@ import {
   PieChart,
   Pie,
   Cell,
-  Legend,
-  // FaClipboardList,
 } from "recharts";
 import api from "../../lib/api";
 import toast from "react-hot-toast";
@@ -22,7 +19,10 @@ import {
   FaBriefcase,
   FaCalendarAlt,
   FaUserTie,
+  FaTimesCircle,
 } from "react-icons/fa";
+
+const PIE_COLORS = ["#8b5cf6", "#06b6d4", "#f59e0b", "#10b981", "#ef4444", "#a78bfa", "#22d3ee"];
 
 function AdminDashboard() {
   const [stats, setStats] = useState(null);
@@ -32,46 +32,63 @@ function AdminDashboard() {
   const [roleDistribution, setRoleDistribution] = useState([]);
   const [recentJobs, setRecentJobs] = useState([]);
 
-  const fetchStats = async () => {
+  const applyStats = useCallback((data) => {
+    setStats(data);
+    if (data.jobs_by_status) {
+      setJobsByStatus(
+        Object.entries(data.jobs_by_status).map(([status, count]) => ({
+          name: status.replace("_", " ").toUpperCase(),
+          value: count,
+        }))
+      );
+    }
+    if (data.role_distribution) {
+      setRoleDistribution(
+        data.role_distribution.map((role) => ({
+          name: role.role,
+          value: role.count,
+        }))
+      );
+    }
+    if (data.recent_jobs) {
+      setRecentJobs(data.recent_jobs);
+    }
+  }, []);
+
+  const fetchStats = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const response = await api.get("/admin/dashboard");
-      setStats(response.data);
-
-      // Extract data for charts
-      if (response.data.jobs_by_status) {
-        const jobsByStatusData = Object.entries(response.data.jobs_by_status).map(
-          ([status, count]) => ({
-            name: status.replace("_", " ").toUpperCase(),
-            value: count,
-          })
-        );
-        setJobsByStatus(jobsByStatusData);
-      }
-
-      if (response.data.role_distribution) {
-        const roleDistData = response.data.role_distribution.map((role) => ({
-          name: role.role,
-          value: role.count,
-        }));
-        setRoleDistribution(roleDistData);
-      }
-
-      if (response.data.recent_jobs) {
-        setRecentJobs(response.data.recent_jobs);
-      }
+      applyStats(response.data);
     } catch (err) {
       setError(err.message || "Failed to load dashboard statistics");
       toast.error("Could not load dashboard data");
     } finally {
       setLoading(false);
     }
-  };
+  }, [applyStats]);
 
   useEffect(() => {
-    fetchStats();
-  }, []);
+    let active = true;
+    api
+      .get("/admin/dashboard")
+      .then((response) => {
+        if (active) applyStats(response.data);
+      })
+      .catch((err) => {
+        if (active) {
+          setError(err.message || "Failed to load dashboard statistics");
+          toast.error("Could not load dashboard data");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [applyStats]);
 
   if (loading) {
     return (
@@ -219,7 +236,7 @@ function AdminDashboard() {
             {/* Jobs by Status Bar Chart */}
             <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6">
               <h2 className="text-xl font-semibold mb-4">
-                {/* <FaBarChart /> Jobs by Status */}
+                Jobs by Status
               </h2>
               {jobsByStatus.length > 0 ? (
                 <div className="h-64">
@@ -263,14 +280,17 @@ function AdminDashboard() {
                         cx="50%"
                         cy="50%"
                         innerRadius={60}
-                        outerRadius={120}
+                        outerRadius={105}
                         labelLine={false}
                         label={({ name, value, percent }) =>
-                          `${name}: ${value} (${Math.round(percent)}%)`
+                          `${name}: ${value} (${Math.round((percent ?? 0) * 100)}%)`
                         }
                       >
                         {roleDistribution.map((entry, index) => (
-                          <Cell key={`cell-${index}`} fill={`color-${(index % 9) + 1}`} />
+                          <Cell
+                            key={`cell-${entry.name}-${index}`}
+                            fill={PIE_COLORS[index % PIE_COLORS.length]}
+                          />
                         ))}
                       </Pie>
                     </PieChart>
@@ -285,7 +305,7 @@ function AdminDashboard() {
           {/* Recent Activity */}
           <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6">
             <h2 className="text-xl font-semibold mb-4">
-              {/* <FaClipboardList /> Recent Activity */}
+              Recent Activity
             </h2>
             {recentJobs.length > 0 ? (
               <div className="space-y-4">
@@ -301,11 +321,13 @@ function AdminDashboard() {
                         </p>
                       </div>
                       <div className="text-right text-zinc-400 text-sm">
-                        {new Date(job.created_at).toLocaleDateString()}
+                        {job.created_at ? new Date(job.created_at).toLocaleDateString() : "—"}
                       </div>
                     </div>
-                    <p className="text-zinc-300">
-                      Applied on {new Date(job.applied_at).toLocaleDateString()}
+                    <p className="text-zinc-300 text-sm">
+                      Applied on{" "}
+                      {new Date(job.applied_at || job.created_at).toLocaleDateString()}
+                      {job.user?.name ? ` • by ${job.user.name}` : ""}
                     </p>
                   </div>
                 ))}

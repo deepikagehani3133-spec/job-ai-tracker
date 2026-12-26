@@ -2,45 +2,29 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\AiGateway;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Http;
+use RuntimeException;
 
 class InterviewController extends Controller
 {
-    public function generateQuestions(Request $request)
+    public function __construct(private readonly AiGateway $ai) {}
+
+    public function generateQuestions(Request $request): JsonResponse
     {
         $data = $request->validate([
             'role' => ['required', 'string', 'min:2', 'max:120'],
         ]);
 
-        $apiKey = config('services.groq.api_key');
-        if (blank($apiKey)) {
-            return response()->json([
-                'message' => 'Interview question generation is not configured.',
-            ], 503);
-        }
-
         $prompt = "Generate five concise interview questions for a {$data['role']} role. Return one question per line, without numbering or additional commentary.";
-        $response = Http::acceptJson()
-            ->timeout(20)
-            ->retry(2, 200, throw: false)
-            ->withToken($apiKey)
-            ->post(
-                'https://api.groq.com/openai/v1/chat/completions',
-                [
-                    'model' => config('services.groq.model'),
-                    'messages' => [[
-                        'role' => 'user',
-                        'content' => $prompt,
-                    ]],
-                ]
-            );
 
-        $content = $response->json('choices.0.message.content');
-        if ($response->failed() || ! is_string($content) || blank($content)) {
+        try {
+            $content = $this->ai->complete($prompt);
+        } catch (RuntimeException $e) {
             return response()->json([
-                'message' => 'Unable to generate interview questions right now.',
-            ], 502);
+                'message' => $e->getMessage(),
+            ], 503);
         }
 
         return response()->json([

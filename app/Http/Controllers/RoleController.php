@@ -19,8 +19,8 @@ class RoleController extends Controller
     {
         $request->validate([
             'q' => ['nullable', 'string', 'max:100'],
-            'with_trashed' => [':boolean'],
-            'only_trashed' => [':boolean'],
+            'with_trashed' => ['nullable', 'boolean'],
+            'only_trashed' => ['nullable', 'boolean'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
@@ -158,6 +158,18 @@ class RoleController extends Controller
     }
 
     /**
+     * List all available permissions.
+     */
+    public function allPermissions(): JsonResponse
+    {
+        $permissions = Permission::orderBy('name')->get(['id', 'name', 'slug', 'description']);
+
+        return response()->json([
+            'data' => $permissions,
+        ]);
+    }
+
+    /**
      * Attach permissions to a role.
      */
     public function attachPermissions(Request $request, Role $role): JsonResponse
@@ -166,7 +178,7 @@ class RoleController extends Controller
             'permission_id' => ['required', 'exists:permissions,id'],
         ]);
 
-        $role->permissions()->attach($request->input('permission_id'));
+        $role->permissions()->syncWithoutDetaching([$request->input('permission_id')]);
 
         return response()->json([
             'message' => 'Permission attached successfully.',

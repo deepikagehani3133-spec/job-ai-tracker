@@ -12,6 +12,9 @@ import {
     Button,
 } from "../components/ui";
 import JobForm from "../features/jobs/JobForm";
+import JobKanban from "../features/jobs/JobKanban";
+import JobDetailModal from "../features/jobs/JobDetailModal";
+import { exportJobsCsv } from "../features/jobs/api";
 import { useJobs, useJobMutations } from "../features/jobs/hooks";
 import { STATUS_BADGES, DATE_FORMAT, SALARY_FORMAT } from "../lib/theme";
 import toast from "react-hot-toast";
@@ -21,7 +24,12 @@ import {
     FaEdit,
     FaTrash,
     FaArchive,
+    FaUndo,
     FaBriefcase,
+    FaColumns,
+    FaTable,
+    FaDownload,
+    FaEye,
 } from "react-icons/fa";
 
 const STATUS_FILTER_OPTIONS = [
@@ -37,28 +45,34 @@ export default function Jobs() {
     const { jobs, meta, loading, setFilters, reload } = useJobs();
     const mutations = useJobMutations();
 
+    const [viewMode, setViewMode] = useState("table"); // "table" | "kanban"
+    const [showArchived, setShowArchived] = useState(false);
     const [formOpen, setFormOpen] = useState(false);
     const [editing, setEditing] = useState(null);
+    const [viewing, setViewing] = useState(null);
     const [deleting, setDeleting] = useState(null);
 
     const [search, setSearch] = useState("");
     const [statusFilter, setStatusFilter] = useState("All");
     const [selected, setSelected] = useState(new Set());
 
-    // Push search + status into filters (debounced via the hook).
     useEffect(() => {
-        setFilters((f) => ({ ...f, q: search, status: statusFilter, page: 1 }));
-    }, [search, statusFilter, setFilters]);
+        setFilters((f) => ({
+            ...f,
+            q: search,
+            status: viewMode === "kanban" ? "All" : statusFilter,
+            only_archived: showArchived,
+            per_page: viewMode === "kanban" ? 100 : 15,
+            page: 1,
+        }));
+    }, [search, statusFilter, showArchived, viewMode, setFilters]);
 
     const allSelected = jobs.length > 0 && jobs.every((j) => selected.has(j.id));
     const someSelected = selected.size > 0 && !allSelected;
 
     const toggleAll = () => {
-        if (allSelected) {
-            setSelected(new Set());
-        } else {
-            setSelected(new Set(jobs.map((j) => j.id)));
-        }
+        if (allSelected) setSelected(new Set());
+        else setSelected(new Set(jobs.map((j) => j.id)));
     };
     const toggleOne = (id) => {
         const next = new Set(selected);
@@ -87,6 +101,16 @@ export default function Jobs() {
         setFormOpen(false);
         setEditing(null);
         reload();
+    };
+
+    const handleStatusChange = async (job, nextStatus) => {
+        try {
+            await mutations.update(job.id, { status: nextStatus });
+            toast.success(`${job.company} moved to ${nextStatus}`);
+            reload();
+        } catch (err) {
+            toast.error(err.message || "Invalid status transition");
+        }
     };
 
     const handleDelete = async () => {
@@ -125,23 +149,48 @@ export default function Jobs() {
         }
     };
 
+    const handleRestore = async (job) => {
+        try {
+            await mutations.restore(job.id);
+            toast.success("Job restored");
+            reload();
+        } catch (e) {
+            toast.error(e.message || "Failed to restore");
+        }
+    };
+
+    const handleExportCsv = async () => {
+        try {
+            await exportJobsCsv();
+            toast.success("CSV exported");
+        } catch (e) {
+            toast.error(e.message || "Export failed");
+        }
+    };
+
     return (
         <MainLayout>
             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-6">
                 <div>
                     <h1 className="text-3xl md:text-4xl font-bold">Jobs</h1>
                     <p className="text-zinc-400 mt-1">
-                        {meta.total} {meta.total === 1 ? "application" : "applications"} tracked
+                        {meta.total} {meta.total === 1 ? "application" : "applications"}{" "}
+                        {showArchived ? "archived" : "tracked"}
                     </p>
                 </div>
-                <Button onClick={openCreate}>
-                    <FaPlus /> Add job
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                    <Button variant="secondary" onClick={handleExportCsv}>
+                        <FaDownload /> Export CSV
+                    </Button>
+                    <Button onClick={openCreate}>
+                        <FaPlus /> Add job
+                    </Button>
+                </div>
             </div>
 
             <Card>
                 {/* Toolbar */}
-                <div className="flex flex-col md:flex-row gap-3 mb-5">
+                <div className="flex flex-col lg:flex-row gap-3 mb-5">
                     <div className="relative flex-1">
                         <FaSearch className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500" />
                         <Input
@@ -151,21 +200,58 @@ export default function Jobs() {
                             className="pl-11"
                         />
                     </div>
-                    <div className="w-full md:w-56">
-                        <Select
-                            value={statusFilter}
-                            onChange={(e) => setStatusFilter(e.target.value)}
-                            options={STATUS_FILTER_OPTIONS}
-                        />
+                    {viewMode === "table" && (
+                        <div className="w-full lg:w-48">
+                            <Select
+                                value={statusFilter}
+                                onChange={(e) => setStatusFilter(e.target.value)}
+                                options={STATUS_FILTER_OPTIONS}
+                            />
+                        </div>
+                    )}
+                    <div className="flex items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setShowArchived((v) => !v)}
+                            className={`px-3 py-2.5 rounded-xl border text-sm font-medium transition ${
+                                showArchived
+                                    ? "bg-amber-500/15 border-amber-500/40 text-amber-300"
+                                    : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white"
+                            }`}
+                        >
+                            {showArchived ? "Viewing Archived" : "Archived"}
+                        </button>
+                        <div className="flex rounded-xl border border-zinc-800 bg-zinc-950 p-1">
+                            <button
+                                type="button"
+                                onClick={() => setViewMode("table")}
+                                className={`px-3 py-1.5 rounded-lg text-sm flex items-center gap-1.5 transition ${
+                                    viewMode === "table"
+                                        ? "bg-violet-600 text-white"
+                                        : "text-zinc-400 hover:text-white"
+                                }`}
+                            >
+                                <FaTable /> Table
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setViewMode("kanban")}
+                                className={`px-3 py-1.5 rounded-lg text-sm flex items-center gap-1.5 transition ${
+                                    viewMode === "kanban"
+                                        ? "bg-violet-600 text-white"
+                                        : "text-zinc-400 hover:text-white"
+                                }`}
+                            >
+                                <FaColumns /> Kanban
+                            </button>
+                        </div>
                     </div>
                 </div>
 
                 {/* Bulk actions bar */}
-                {selected.size > 0 && (
+                {viewMode === "table" && selected.size > 0 && (
                     <div className="mb-4 flex items-center justify-between bg-violet-500/10 border border-violet-500/30 rounded-xl px-4 py-2">
-                        <span className="text-sm text-violet-200">
-                            {selected.size} selected
-                        </span>
+                        <span className="text-sm text-violet-200">{selected.size} selected</span>
                         <Button variant="danger" size="sm" onClick={handleBulkDelete}>
                             <FaTrash /> Delete selected
                         </Button>
@@ -177,9 +263,25 @@ export default function Jobs() {
                 ) : jobs.length === 0 ? (
                     <EmptyState
                         icon={<FaBriefcase />}
-                        title="No jobs yet"
-                        description="Add your first application to start tracking."
-                        action={<Button onClick={openCreate}><FaPlus /> Add job</Button>}
+                        title={showArchived ? "No archived jobs" : "No jobs yet"}
+                        description={
+                            showArchived
+                                ? "Archived applications will appear here."
+                                : "Add your first application to start tracking."
+                        }
+                        action={
+                            !showArchived && (
+                                <Button onClick={openCreate}>
+                                    <FaPlus /> Add job
+                                </Button>
+                            )
+                        }
+                    />
+                ) : viewMode === "kanban" ? (
+                    <JobKanban
+                        jobs={jobs}
+                        onStatusChange={handleStatusChange}
+                        onSelectJob={(job) => setViewing(job)}
                     />
                 ) : (
                     <div className="overflow-x-auto">
@@ -220,7 +322,15 @@ export default function Jobs() {
                                                 className="accent-violet-500"
                                             />
                                         </td>
-                                        <td className="py-3 pr-3 font-medium">{job.company}</td>
+                                        <td className="py-3 pr-3 font-medium">
+                                            <button
+                                                type="button"
+                                                onClick={() => setViewing(job)}
+                                                className="hover:text-violet-300 transition text-left"
+                                            >
+                                                {job.company}
+                                            </button>
+                                        </td>
                                         <td className="py-3 pr-3 text-zinc-300">{job.role}</td>
                                         <td className="py-3 pr-3">
                                             <Badge className={STATUS_BADGES[job.status] || ""}>
@@ -239,19 +349,36 @@ export default function Jobs() {
                                         <td className="py-3 pr-3">
                                             <div className="flex justify-end gap-2">
                                                 <button
+                                                    onClick={() => setViewing(job)}
+                                                    className="p-2 rounded-lg bg-violet-500/20 text-violet-300 hover:bg-violet-500/30 transition"
+                                                    title="View details"
+                                                >
+                                                    <FaEye />
+                                                </button>
+                                                <button
                                                     onClick={() => openEdit(job)}
                                                     className="p-2 rounded-lg bg-cyan-500/20 text-cyan-400 hover:bg-cyan-500/30 transition"
                                                     title="Edit"
                                                 >
                                                     <FaEdit />
                                                 </button>
-                                                <button
-                                                    onClick={() => handleArchive(job)}
-                                                    className="p-2 rounded-lg bg-zinc-700/50 text-zinc-300 hover:bg-zinc-700 transition"
-                                                    title="Archive"
-                                                >
-                                                    <FaArchive />
-                                                </button>
+                                                {showArchived ? (
+                                                    <button
+                                                        onClick={() => handleRestore(job)}
+                                                        className="p-2 rounded-lg bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 transition"
+                                                        title="Restore"
+                                                    >
+                                                        <FaUndo />
+                                                    </button>
+                                                ) : (
+                                                    <button
+                                                        onClick={() => handleArchive(job)}
+                                                        className="p-2 rounded-lg bg-zinc-700/50 text-zinc-300 hover:bg-zinc-700 transition"
+                                                        title="Archive"
+                                                    >
+                                                        <FaArchive />
+                                                    </button>
+                                                )}
                                                 <button
                                                     onClick={() => setDeleting(job)}
                                                     className="p-2 rounded-lg bg-red-500/20 text-red-400 hover:bg-red-500/30 transition"
@@ -268,13 +395,21 @@ export default function Jobs() {
                     </div>
                 )}
 
-                <Pagination
-                    currentPage={meta.current_page}
-                    lastPage={meta.last_page}
-                    total={meta.total}
-                    onChange={(p) => setFilters((f) => ({ ...f, page: p }))}
-                />
+                {viewMode === "table" && (
+                    <Pagination
+                        currentPage={meta.current_page}
+                        lastPage={meta.last_page}
+                        total={meta.total}
+                        onChange={(p) => setFilters((f) => ({ ...f, page: p }))}
+                    />
+                )}
             </Card>
+
+            <JobDetailModal
+                job={viewing}
+                onClose={() => setViewing(null)}
+                onEdit={(job) => openEdit(job)}
+            />
 
             <Modal
                 isOpen={formOpen}

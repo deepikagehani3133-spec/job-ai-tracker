@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import toast from "react-hot-toast";
 import { useAuth } from "../context/AuthContext";
@@ -14,11 +14,15 @@ function Login() {
     const [loading, setLoading] = useState(false);
     const [serverError, setServerError] = useState("");
 
-    // If user is already signed in, send them where they were going (or /dashboard)
-    if (isAuthenticated) {
-        const dest = location.state?.from?.pathname || "/dashboard";
-        navigate(dest, { replace: true });
-    }
+    // If user is already signed in, send them where they were going (or /dashboard).
+    // Must be in useEffect — calling navigate() during render triggers a setState
+    // on BrowserRouter that React 19 forbids.
+    useEffect(() => {
+        if (isAuthenticated) {
+            const dest = location.state?.from?.pathname || "/dashboard";
+            navigate(dest, { replace: true });
+        }
+    }, [isAuthenticated, location.state, navigate]);
 
     const handleChange = (e) => {
         const { name, value } = e.target;
@@ -40,8 +44,6 @@ function Login() {
             navigate(dest, { replace: true });
         } catch (err) {
             if (err.fieldErrors) {
-                
-                
                 setErrors(err.fieldErrors);
             } else {
                 setServerError(err.message || "Login failed. Please try again.");
@@ -103,17 +105,12 @@ function Login() {
                                 />
                                 Remember me
                             </label>
-                            <button
-                                type="button"
+                            <Link
+                                to="/forgot-password"
                                 className="text-violet-400 hover:text-violet-300"
-                                onClick={() =>
-                                    toast("Password reset is coming soon.", {
-                                        icon: "ℹ️",
-                                    })
-                                }
                             >
                                 Forgot password?
-                            </button>
+                            </Link>
                         </div>
 
                         <Button

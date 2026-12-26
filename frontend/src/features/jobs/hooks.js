@@ -6,6 +6,7 @@ import {
     updateJob as apiUpdate,
     deleteJob as apiDelete,
     archiveJob as apiArchive,
+    restoreJob as apiRestore,
     bulkDeleteJobs as apiBulkDelete,
 } from "./api";
 
@@ -17,6 +18,7 @@ export function useJobs(initialFilters = {}) {
     const [filters, setFilters] = useState({
         q: "",
         status: "All",
+        only_archived: false,
         per_page: 15,
         page: 1,
         ...initialFilters,
@@ -36,20 +38,21 @@ export function useJobs(initialFilters = {}) {
             };
             if (filters.q?.trim()) params.q = filters.q.trim();
             if (filters.status && filters.status !== "All") params.status = filters.status;
+            if (filters.only_archived) params.only_archived = 1;
 
             const res = await fetchJobs(params);
             setJobs(res.data ?? []);
             setMeta({
-                current_page: res.current_page ?? 1,
-                last_page: res.last_page ?? 1,
-                total: res.total ?? 0,
+                current_page: res.meta?.current_page ?? res.current_page ?? 1,
+                last_page: res.meta?.last_page ?? res.last_page ?? 1,
+                total: res.meta?.total ?? res.total ?? 0,
             });
         } catch (err) {
             setError(err);
         } finally {
             setLoading(false);
         }
-    }, [filters.q, filters.status, filters.per_page, filters.page]);
+    }, [filters.q, filters.status, filters.only_archived, filters.per_page, filters.page]);
 
     useEffect(() => {
         const t = setTimeout(load, 300);
@@ -109,6 +112,7 @@ export function useJobMutations() {
         update: (id, payload) => wrap(() => apiUpdate(id, payload)),
         remove: (id) => wrap(() => apiDelete(id)),
         archive: (id) => wrap(() => apiArchive(id)),
+        restore: (id) => wrap(() => apiRestore(id)),
         bulkDelete: (ids) => wrap(() => apiBulkDelete(ids)),
     };
 }

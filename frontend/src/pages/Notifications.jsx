@@ -5,8 +5,6 @@ import MainLayout from "../layouts/MainLayout";
 import {
   FiBell,
   FiCheckCircle,
-  FiX,
-  FiClock,
   FiUser,
   FiEdit,
 } from "react-icons/fi";
@@ -25,9 +23,11 @@ function Notifications() {
         params: { page },
       });
 
-      const newNotifications = response.data.data.data;
-      const total = response.data.data.total;
-      const perPage = response.data.data.per_page;
+      // Response shape: { data: { data: [...], total, per_page, current_page, last_page } }
+      const payload = response.data.data ?? response.data;
+      const newNotifications = payload.data ?? [];
+      const total = payload.total ?? newNotifications.length;
+      const perPage = payload.per_page ?? 20;
 
       if (refresh) {
         setNotifications(newNotifications);
@@ -35,18 +35,14 @@ function Notifications() {
         setNotifications((prev) => [...prev, ...newNotifications]);
       }
 
-      // Count unread notifications
-      const unread = newNotifications.filter(
-        (n) => !n.read_at
-      ).length;
+      const unread = newNotifications.filter((n) => !n.read_at).length;
       setUnreadCount((prev) => (refresh ? unread : prev + unread));
 
       setHasMore(page * perPage < total);
-    } catch (err) {
+    } catch {
       setNotifications([]);
       setUnreadCount(0);
       toast.error("Failed to load notifications");
-      console.error("Notification fetch error:", err);
     } finally {
       setLoading(false);
     }
@@ -60,11 +56,10 @@ function Notifications() {
           n.id === notificationId ? { ...n, read_at: new Date().toISOString() } : n
         )
       );
-      setUncountCount((prev) => Math.max(0, prev - 1));
+      setUnreadCount((prev) => Math.max(0, prev - 1));
       toast.success("Notification marked as read");
-    } catch (err) {
+    } catch {
       toast.error("Failed to mark notification as read");
-      console.error("Mark as read error:", err);
     }
   };
 
@@ -76,20 +71,45 @@ function Notifications() {
       );
       setUnreadCount(0);
       toast.success("All notifications marked as read");
-    } catch (err) {
+    } catch {
       toast.error("Failed to mark all notifications as read");
-      console.error("Mark all as read error:", err);
     }
   };
 
   const loadMore = () => {
     if (!loading && hasMore) {
-      fetchNotifications(page + 1, false);
+      const nextPage = page + 1;
+      setPage(nextPage);
+      fetchNotifications(nextPage, false);
     }
   };
 
   useEffect(() => {
-    fetchNotifications(1, true);
+    let active = true;
+    api
+      .get("/notifications", { params: { page: 1 } })
+      .then((response) => {
+        if (!active) return;
+        const payload = response.data.data ?? response.data;
+        const list = payload.data ?? [];
+        const total = payload.total ?? list.length;
+        const perPage = payload.per_page ?? 20;
+        setNotifications(list);
+        setUnreadCount(list.filter((n) => !n.read_at).length);
+        setHasMore(perPage < total);
+      })
+      .catch(() => {
+        if (!active) return;
+        setNotifications([]);
+        setUnreadCount(0);
+        toast.error("Failed to load notifications");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Get notification type icon and color

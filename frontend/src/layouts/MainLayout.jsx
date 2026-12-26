@@ -15,8 +15,11 @@ import {
     FaUsers,
     FaUserCog,
     FaBell,
+    FaCog,
+    FaEnvelopeOpenText,
 } from "react-icons/fa";
 import { useAuth } from "../context/AuthContext";
+import api from "../lib/api";
 import { Avatar, Modal, Button } from "../components/ui";
 
 function MainLayout({ children }) {
@@ -30,33 +33,26 @@ function MainLayout({ children }) {
 
     const isAdmin = user?.role?.slug === "admin";
 
-    // Fetch unread notification count
-    const fetchNotificationCount = async () => {
-        if (!user) return;
-        try {
-            const response = await fetch("/api/notifications", {
-                headers: {
-                    Authorization: `Bearer ${localStorage.getItem("token")}`,
-                },
-            });
-            if (response.ok) {
-                const data = await response.json();
-                // Count unread notifications from the data array
-                const unreadCount = data.data?.filter(
-                    (notification) => !notification.read_at
-                ).length || 0;
-                setNotificationCount(unreadCount);
-            }
-        } catch (error) {
-            console.error("Failed to fetch notification count:", error);
-        }
-    };
-
     // Fetch notification count on mount and periodically
     useEffect(() => {
-        fetchNotificationCount();
-        const interval = setInterval(fetchNotificationCount, 60000); // Every minute
-        return () => clearInterval(interval);
+        if (!user) return;
+
+        let active = true;
+        const loadCount = async () => {
+            try {
+                const response = await api.get("/notifications/unread-count");
+                if (active) setNotificationCount(response.data.unread_count ?? 0);
+            } catch (error) {
+                console.warn("Could not load notification count:", error.message);
+            }
+        };
+
+        loadCount();
+        const interval = setInterval(loadCount, 60000);
+        return () => {
+            active = false;
+            clearInterval(interval);
+        };
     }, [user]);
 
     const baseNavItems = [
@@ -66,10 +62,12 @@ function MainLayout({ children }) {
         { to: "/resume-analyzer", label: "Resume Analyzer", icon: <FaFileAlt /> },
         { to: "/answer-evaluator", label: "Answer Evaluator", icon: <FaClipboardList /> },
         { to: "/mock-interview", label: "Mock Interview", icon: <FaUserShield /> },
+        { to: "/cover-letters", label: "Cover Letters", icon: <FaEnvelopeOpenText /> },
+        { to: "/settings", label: "Settings", icon: <FaCog /> },
         ...(isAdmin
             ? [
                 {
-                    to: "/role",
+                    to: "/admin/roles",
                     label: "Role Management",
                     icon: <FaUserCog />,
                 },
@@ -102,8 +100,21 @@ function MainLayout({ children }) {
         },
     ];
 
-    const isActive = (path) => location.pathname === path ||
-        (path.startsWith('/admin') && location.pathname.startsWith('/admin'));
+    const isActive = (path) => {
+        // Exact match for the link's own path
+        if (location.pathname === path) return true;
+
+        // For the admin parent route only, treat /admin and /admin/dashboard as active
+        // whenever the user is anywhere inside /admin/*.
+        // Child routes (e.g. /admin/users) must match their own exact path so they
+        // don't all light up at the same time.
+        if (path === "/admin") {
+            return location.pathname === "/admin" ||
+                location.pathname === "/admin/dashboard";
+        }
+
+        return false;
+    };
 
     const confirmLogout = async () => {
         setLoggingOut(true);

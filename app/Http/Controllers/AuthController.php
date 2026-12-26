@@ -7,6 +7,8 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -72,6 +74,16 @@ class AuthController extends Controller
         }
 
         $user = User::where('email', $credentials['email'])->first();
+
+        if ($user->is_active === false) {
+            Auth::logout();
+
+            throw ValidationException::withMessages([
+                'email' => ['Your account has been deactivated. Please contact an administrator.'],
+            ]);
+        }
+
+        $user->forceFill(['last_login_at' => now()])->save();
         $token = $user->createToken('auth_token')->plainTextToken;
 
         return response()->json([
@@ -204,5 +216,64 @@ class AuthController extends Controller
         return response()->json([
             'message' => 'Account deleted successfully.',
         ]);
+    }
+
+    /**
+     * Send a password reset link (API).
+     */
+    public function forgotPassword(Request $request)
+    {
+        $request->validate([
+            'email' => ['required', 'string', 'email'],
+        ]);
+
+        $status = Password::sendResetLink($request->only('email'));
+
+        return response()->json([
+            'message' => $status === Password::RESET_LINK_SENT
+                ? 'Password reset link sent to your email.'
+                : __($status),
+        ], $status === Password::RESET_LINK_SENT ? 200 : 422);
+    }
+
+    /**
+     * Reset password using token from email (API).
+     */
+    public function resetPassword(Request $request)
+    {
+        $request->validate([
+            'token' => ['required', 'string'],
+            'email' => ['required', 'string', 'email'],
+            'password' => ['required', 'string', 'min:8', 'confirmed'],
+        ]);
+
+        $status = Password::reset(
+            $request->only('email', 'password', 'password_confirmation', 'token'),
+            function (User $user, string $password) {
+                $user->forceFill([
+                    'password' => Hash::make($password),
+                    'remember_token' => Str::random(60),
+                ])->save();
+                $user->tokens()->delete();
+            }
+        );
+
+        return response()->json([
+            'message' => __($status),
+        ], $status === Password::PASSWORD_RESET ? 200 : 422);
+    }
+
+    /**
+     * Resend email verification notification (API).
+     */
+    public function sendVerificationNotification(Request $request)
+    {
+        if ($request->user()->hasVerifiedEmail()) {
+            return response()->json(['message' => 'Email is already verified.']);
+        }
+
+        $request->user()->sendEmailVerificationNotification();
+
+        return response()->json(['message' => 'Verification link sent.']);
     }
 }

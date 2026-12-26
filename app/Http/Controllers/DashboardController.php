@@ -4,108 +4,133 @@ namespace App\Http\Controllers;
 
 use App\Enums\JobStatus;
 use App\Models\TrackedJob;
-use Illuminate\Http\Request;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 
 class DashboardController extends Controller
 {
     /**
      * Get analytics data for the authenticated user's dashboard.
+     * Implemented using Carbon/collections so queries work identically on
+     * SQLite, MySQL, and PostgreSQL.
      */
-    public function analytics()
+    public function analytics(): JsonResponse
     {
         $userId = auth()->id();
         $now = Carbon::now();
-        $thirtyDaysAgo = $now->copy()->subDays(30);
-        $ninetyDaysAgo = $now->copy()->subDays(90);
+        $thirtyDaysAgo = $now->copy()->subDays(29)->startOfDay();
+        $sixMonthsAgo = $now->copy()->subMonths(5)->startOfMonth();
+
+        $jobs = TrackedJob::where('user_id', $userId)->get([
+            'company',
+            'role',
+            'status',
+            'applied_at',
+            'interview_at',
+            'created_at',
+        ]);
 
         // Basic counts
-        $totalJobs = TrackedJob::where('user_id', $userId)->count();
-        $appliedJobs = TrackedJob::where('user_id', $userId)->where('status', JobStatus::Applied->value)->count();
-        $interviewJobs = TrackedJob::where('user_id', $userId)->where('status', JobStatus::Interview->value)->count();
-        $offerJobs = TrackedJob::where('user_id', $userId)->where('status', JobStatus::Offer->value)->count();
-        $rejectedJobs = TrackedJob::where('user_id', $userId)->where('status', JobStatus::Rejected->value)->count();
-        $withdrawnJobs = TrackedJob::where('user_id', $userId)->where('status', JobStatus::Withdrawn->value)->count();
+        $totalJobs = $jobs->count();
+        $appliedJobs = $jobs->where('status', JobStatus::Applied)->count();
+        $interviewJobs = $jobs->where('status', JobStatus::Interview)->count();
+        $offerJobs = $jobs->where('status', JobStatus::Offer)->count();
+        $rejectedJobs = $jobs->where('status', JobStatus::Rejected)->count();
+        $withdrawnJobs = $jobs->where('status', JobStatus::Withdrawn)->count();
+
+        // Cumulative funnel counts: a job reached interview if it is currently
+        // Interview/Offer or has an interview_at timestamp recorded.
+        $reachedInterview = $jobs->filter(function (TrackedJob $job) {
+            return in_array($job->status, [JobStatus::Interview, JobStatus::Offer], true)
+                || $job->interview_at !== null;
+        })->count();
 
         // Application trends (last 30 days)
-        $applicationTrend = TrackedJob::where('user_id', $userId)
-            ->where('created_at', '>=', $thirtyDaysAgo)
-            ->select(DB::raw('DATE(created_at) as date'), DB::raw('count(*) as count'))
-            ->groupBy('date')
-            ->orderBy('date')
-            ->get()
-            ->mapWithKeys(function ($item) {
-                return [$item->date => (int) $item->count];
-            });
+        $applicationTrend = $jobs
+            ->filter(fn (TrackedJob $job) => $job->created_at && $job->created_at->gte($thirtyDaysAgo))
+            ->groupBy(fn (TrackedJob $job) => $job->created_at->toDateString())
+            ->map(fn ($group) => $group->count());
 
-        // Fill missing dates with zero
         $filledTrend = [];
         for ($i = 29; $i >= 0; $i--) {
             $date = $now->copy()->subDays($i)->toDateString();
-            $filledTrend[$date] = $applicationTrend[$date] ?? 0;
+            $filledTrend[$date] = (int) ($applicationTrend[$date] ?? 0);
         }
 
         // Status distribution for pie chart
-        $statusDistribution = TrackedJob::where('user_id', $userId)
-            ->select('status', DB::raw('count(*) as count'))
-            ->groupBy('status')
-            ->get()
-            ->mapWithKey(function ($item) {
-                $statusLabel = ucfirst(strtolower($item->status));
-                return [$statusLabel => (int) $item->count];
-            });
+        $statusDistribution = $jobs
+            ->groupBy(fn (TrackedJob $job) => $job->status?->label() ?? 'Unknown')
+            ->map(fn ($group) => $group->count());
 
-        // Average days between application and interview (for those who got interviews)
-        $avgDaysToInterview = TrackedJob::where('user_id', $userId)
-            ->whereNotNull('applied_at')
-            ->whereNotNull('interview_at')
-            ->where('user_id', $userId)
-            ->avg(DB::raw('DATEDIFF(interview_at, applied_at)'));
+        // Average days between application and interview
+        $dayDiffs = $jobs
+            ->filter(fn (TrackedJob $job) => $job->applied_at && $job->interview_at)
+            ->map(fn (TrackedJob $job) => max(0, $job->applied_at->diffInDays($job->interview_at, false)))
+            ->filter(fn ($days) => $days >= 0);
 
-        // Success rates
-        $applicationToInterviewRate = $appliedJobs > 0
-            ? round(($interviewJobs / $appliedJobs) * 100, 1)
+        $avgDaysToInterview = $dayDiffs->isNotEmpty()
+            ? round($dayDiffs->avg(), 1)
+            : null;
+
+        // Conversion rates based on total / cumulative funnel counts
+        $applicationToInterviewRate = $totalJobs > 0
+            ? round(($reachedInterview / $totalJobs) * 100, 1)
             : 0;
 
-        $interviewToOfferRate = $interviewJobs > 0
-            ? round(($offerJobs / $interviewJobs) * 100, 1)
+        $interviewToOfferRate = $reachedInterview > 0
+            ? round(($offerJobs / $reachedInterview) * 100, 1)
             : 0;
 
-        $applicationToOfferRate = $appliedJobs > 0
-            ? round(($offerJobs / $appliedJobs) * 100, 1)
+        $applicationToOfferRate = $totalJobs > 0
+            ? round(($offerJobs / $totalJobs) * 100, 1)
             : 0;
 
         // Recent activity (last 10 applications)
-        $recentActivity = TrackedJob::where('user_id', $userId)
-            ->orderBy('created_at', 'desc')
+        $recentActivity = $jobs
+            ->sortByDesc('created_at')
             ->take(10)
-            ->get(['company', 'role', 'status', 'created_at'])
-            ->map(function ($job) {
-                return [
-                    'company' => $job->company,
-                    'role' => $job->role,
-                    'status' => ucfirst(strtolower($job->status)),
-                    'date' => $job->created_at->format('M d, Y'),
-                ];
-            });
+            ->values()
+            ->map(fn (TrackedJob $job) => [
+                'company' => $job->company,
+                'role' => $job->role,
+                'status' => $job->status?->label() ?? 'Unknown',
+                'date' => $job->created_at?->format('M d, Y'),
+            ]);
 
-        // Monthly application volume (last 6 months)
-        $monthlyVolume = TrackedJob::where('user_id', $userId)
-            ->where('created_at', '>=', $now->copy()->subMonths(6))
-            ->select(DB::raw('DATE_FORMAT(created_at, "%Y-%m") as month'), DB::raw('count(*) as count'))
-            ->groupBy('month')
-            ->orderBy('month')
-            ->get()
-            ->mapWithKey(function ($item) {
-                return [$item->month => (int) $item->count];
-            });
+        // Monthly application volume (last 6 months, continuous)
+        $monthlyCounts = $jobs
+            ->filter(fn (TrackedJob $job) => $job->created_at && $job->created_at->gte($sixMonthsAgo))
+            ->groupBy(fn (TrackedJob $job) => $job->created_at->format('Y-m'))
+            ->map(fn ($group) => $group->count());
+
+        $monthlyVolume = [];
+        for ($i = 5; $i >= 0; $i--) {
+            $month = $now->copy()->subMonths($i)->format('Y-m');
+            $monthlyVolume[$month] = (int) ($monthlyCounts[$month] ?? 0);
+        }
+
+        // Upcoming scheduled interviews (next 5)
+        $upcomingInterviews = TrackedJob::where('user_id', $userId)
+            ->active()
+            ->whereNotNull('interview_at')
+            ->where('interview_at', '>=', $now)
+            ->orderBy('interview_at')
+            ->limit(5)
+            ->get(['id', 'company', 'role', 'location', 'interview_at'])
+            ->map(fn (TrackedJob $job) => [
+                'id' => $job->id,
+                'company' => $job->company,
+                'role' => $job->role,
+                'location' => $job->location,
+                'interview_at' => $job->interview_at?->toISOString(),
+            ]);
 
         return response()->json([
             'summary' => [
                 'total_jobs' => $totalJobs,
                 'applied_jobs' => $appliedJobs,
                 'interview_jobs' => $interviewJobs,
+                'reached_interview' => $reachedInterview,
                 'offer_jobs' => $offerJobs,
                 'rejected_jobs' => $rejectedJobs,
                 'withdrawn_jobs' => $withdrawnJobs,
@@ -114,7 +139,7 @@ class DashboardController extends Controller
                 'application_to_interview' => $applicationToInterviewRate,
                 'interview_to_offer' => $interviewToOfferRate,
                 'application_to_offer' => $applicationToOfferRate,
-                'avg_days_to_interview' => $avgDaysToInterview ? round($avgDaysToInterview, 1) : null,
+                'avg_days_to_interview' => $avgDaysToInterview,
             ],
             'trends' => [
                 'daily_applications' => $filledTrend,
@@ -124,6 +149,7 @@ class DashboardController extends Controller
                 'status' => $statusDistribution,
             ],
             'recent_activity' => $recentActivity,
+            'upcoming_interviews' => $upcomingInterviews,
         ]);
     }
 }

@@ -4,7 +4,6 @@ import {
   FaTimesCircle,
   FaLock,
   FaUsersCog,
-  FaSearch,
 } from "react-icons/fa";
 import api from "../../lib/api";
 import toast from "react-hot-toast";
@@ -13,106 +12,83 @@ import MainLayout from "../../layouts/MainLayout";
 function PermissionManagement() {
   const [permissions, setPermissions] = useState([]);
   const [roles, setRoles] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [rolePermissions, setRolePermissions] = useState({}); // roleId => [permissionIds]
-  const [selectedRoleId, setSelectedRoleId] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [rolePermissions, setRolePermissions] = useState({});
 
-  const fetchPermissions = async () => {
-    try {
-      // Since we don't have a direct permissions endpoint, we'll get them from a role
-      // or use the seeder data as fallback
-      const res = await api.get("/api/roles?per_page=1");
-      // We don't actually get permissions from this, so let's use the seeder data
-      // In a real app, we would have a dedicated /api/permissions endpoint
-      setPermissions([
-        { id: 1, name: "View dashboard", slug: "dashboard.view" },
-        { id: 2, name: "Manage jobs", slug: "jobs.manage" },
-        { id: 3, name: "Use AI tools", slug: "ai.use" },
-        { id: 4, name: "Manage profile", slug: "profile.manage" },
-        { id: 5, name: "Manage users", slug: "users.manage" },
-        { id: 6, name: "Manage roles", slug: "roles.manage" },
-        { id: 7, name: "View administration", slug: "admin.view" },
-      ]);
-    } catch (err) {
-      // Fallback to hardcoded permissions
-      setPermissions([
-        { id: 1, name: "View dashboard", slug: "dashboard.view" },
-        { id: 2, name: "Manage jobs", slug: "jobs.manage" },
-        { id: 3, name: "Use AI tools", slug: "ai.use" },
-        { id: 4, name: "Manage profile", slug: "profile.manage" },
-        { id: 5, name: "Manage users", slug: "users.manage" },
-        { id: 6, name: "Manage roles", slug: "roles.manage" },
-        { id: 7, name: "View administration", slug: "admin.view" },
-      ]);
-    }
-  };
+  useEffect(() => {
+    let active = true;
 
-  const fetchRoles = async () => {
-    setLoading(true);
-    try {
-      const res = await api.get("/api/roles", { params: { with_trashed: 0 } });
-      setRoles(res.data.data ?? []);
+    const load = async () => {
+      try {
+        const [permsRes, rolesRes] = await Promise.all([
+          api.get("/permissions"),
+          api.get("/roles", { params: { per_page: 100 } }),
+        ]);
 
-      // Load permissions for each role
-      const rolePerms = {};
-      for (const role of roles) {
-        try {
-          const res = await api.get(`/api/roles/${role.id}/permissions`);
-          const permissionIds = res.data.data.map(p => p.id);
-          rolePerms[role.id] = permissionIds;
-        } catch (err) {
-          // If we can't get permissions for a role, assume none
-          console.warn(`Could not load permissions for role ${role.id}`);
-          rolePerms[role.id] = [];
+        if (!active) return;
+
+        const loadedPermissions = permsRes.data.data ?? [];
+        const loadedRoles = rolesRes.data.data ?? [];
+
+        setPermissions(loadedPermissions);
+        setRoles(loadedRoles);
+
+        const entries = await Promise.all(
+          loadedRoles.map(async (role) => {
+            try {
+              const res = await api.get(`/roles/${role.id}/permissions`);
+              return [role.id, (res.data.data ?? []).map((p) => p.id)];
+            } catch {
+              return [role.id, []];
+            }
+          })
+        );
+
+        if (active) {
+          setRolePermissions(Object.fromEntries(entries));
         }
+      } catch (err) {
+        if (active) {
+          toast.error(err.message || "Failed to load roles and permissions");
+        }
+      } finally {
+        if (active) setLoading(false);
       }
-      setRolePermissions(rolePerms);
-    } catch (err) {
-      toast.error("Failed to load roles");
-    } finally {
-      setLoading(false);
-    }
-  };
+    };
+
+    load();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const togglePermission = async (roleId, permissionId) => {
     const isChecked = !rolePermissions[roleId]?.includes(permissionId);
 
+    setRolePermissions((prev) => ({
+      ...prev,
+      [roleId]: isChecked
+        ? [...(prev[roleId] || []), permissionId]
+        : (prev[roleId] || []).filter((id) => id !== permissionId),
+    }));
+
     try {
       if (isChecked) {
-        // Attach permission
-        await api.post(`/api/roles/${roleId}/permissions`, { permission_id: permissionId });
+        await api.post(`/roles/${roleId}/permissions`, { permission_id: permissionId });
       } else {
-        // Detach permission
-        await api.delete(`/api/roles/${roleId}/permissions/${permissionId}`);
+        await api.delete(`/roles/${roleId}/permissions/${permissionId}`);
       }
-
-      // Update local state optimistically
-      setRolePermissions(prev => ({
-        ...prev,
-        [roleId]: isChecked
-          ? [...(prev[roleId] || []), permissionId]
-          : (prev[roleId] || []).filter(id => id !== permissionId)
-      }));
-
-      toast.success(
-        isChecked ? "Permission granted" : "Permission revoked"
-      );
+      toast.success(isChecked ? "Permission granted" : "Permission revoked");
     } catch (err) {
-      // Revert optimistic update on error
-      setRolePermissions(prev => ({
+      setRolePermissions((prev) => ({
         ...prev,
         [roleId]: !isChecked
           ? [...(prev[roleId] || []), permissionId]
-          : (prev[roleId] || []).filter(id => id !== permissionId)
+          : (prev[roleId] || []).filter((id) => id !== permissionId),
       }));
       toast.error(err.message || "Failed to update permission");
     }
   };
-
-  useEffect(() => {
-    fetchPermissions();
-    fetchRoles();
-  }, []);
 
   if (loading) {
     return (
@@ -211,7 +187,7 @@ function PermissionManagement() {
                               <input
                                 type="checkbox"
                                 checked={rolePermissions[role.id]?.includes(perm.id) ?? false}
-                                onChange={(e) => togglePermission(role.id, perm.id)}
+                                onChange={() => togglePermission(role.id, perm.id)}
                                 className="sr-only peer"
                               />
                               <div className="w-8 h-8 flex items-center justify-center rounded-full transition-colors">
@@ -238,7 +214,7 @@ function PermissionManagement() {
             {/* Instructions */}
             <div className="mt-8 p-6 bg-zinc-900 rounded-3xl border border-zinc-800">
               <h2 className="font-semibold mb-4">How to Use</h2>
-              <ol className="list-decimal list-inset space-y-2 text-sm text-zinc-400">
+              <ol className="list-decimal list-inside space-y-2 text-sm text-zinc-400">
                 <li>
                   <strong>Grant Permission:</strong> Check the box for a permission under a role
                 </li>

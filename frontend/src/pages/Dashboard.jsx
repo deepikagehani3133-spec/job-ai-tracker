@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   BarChart,
   Bar,
@@ -9,32 +9,32 @@ import {
   PieChart,
   Pie,
   Cell,
-  Legend,
   Line,
   LineChart,
   CartesianGrid,
 } from "recharts";
 import MainLayout from "../layouts/MainLayout";
+import api from "../lib/api";
 import {
   FiTrendingUp,
   FiPieChart,
   FiClock,
   FiUsers,
-  FiMail,
   FiCheckCircle,
-  FiX,
   FiAlertTriangle,
   FiRefreshCcw,
+  FiCalendar,
 } from "react-icons/fi";
 import { HiOutlineChartBar } from "react-icons/hi";
-// import { CiAnalytics } from "react-icons/ci";
+import toast from "react-hot-toast";
+import { downloadJobIcs } from "../features/jobs/api";
 
 const STATUS_COLORS = {
-  Applied: { bg: "bg-blue-500/20 text-blue-400", text: "text-blue-400" },
-  Interview: { bg: "bg-yellow-500/20 text-yellow-400", text: "text-yellow-400" },
-  Offer: { bg: "bg-emerald-500/20 text-emerald-400", text: "text-emerald-400" },
-  Rejected: { bg: "bg-red-500/20 text-red-400", text: "text-red-400" },
-  Withdrawn: { bg: "bg-gray-500/20 text-gray-400", text: "text-gray-400" },
+  Applied: { hex: "#3b82f6", text: "text-blue-400" },
+  Interview: { hex: "#eab308", text: "text-yellow-400" },
+  Offer: { hex: "#10b981", text: "text-emerald-400" },
+  Rejected: { hex: "#ef4444", text: "text-red-400" },
+  Withdrawn: { hex: "#71717a", text: "text-zinc-400" },
 };
 
 function Dashboard() {
@@ -42,31 +42,35 @@ function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch("/api/analytics", {
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem("token")}`,
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      const result = await response.json();
-      setData(result);
+      const response = await api.get("/analytics");
+      setData(response.data);
     } catch (err) {
-      setError(err.message);
+      setError(err.message || "Failed to load analytics");
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchData();
+    let active = true;
+    api
+      .get("/analytics")
+      .then((response) => {
+        if (active) setData(response.data);
+      })
+      .catch((err) => {
+        if (active) setError(err.message || "Failed to load analytics");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   if (loading) {
@@ -128,6 +132,7 @@ function Dashboard() {
     trends,
     distribution,
     recent_activity,
+    upcoming_interviews = [],
   } = data;
 
   return (
@@ -257,8 +262,8 @@ function Dashboard() {
                       dataKey="uv"
                       stroke="#8b5cf6"
                       strokeWidth={2}
-                      point={{ r: 4 }}
-                      activeDot={{ r: 8 }}
+                      dot={{ r: 3 }}
+                      activeDot={{ r: 7 }}
                     />
                   </LineChart>
                 </ResponsiveContainer>
@@ -292,16 +297,16 @@ function Dashboard() {
                       cx="50%"
                       cy="50%"
                       innerRadius={60}
-                      outerRadius={120}
+                      outerRadius={105}
                       labelLine={false}
                       label={({ name, value, percent }) =>
-                        `${name}: ${value} (${Math.round(percent)}%)`
+                        `${name}: ${value} (${Math.round((percent ?? 0) * 100)}%)`
                       }
                     >
-                      {Object.entries(distribution.status).map(([status, index]) => (
+                      {Object.entries(distribution.status).map(([status], index) => (
                         <Cell
-                          key={`cell-${index}`}
-                          fill={STATUS_COLORS[status] ? STATUS_COLORS[status].bg.replace('/20', '') : '#8b5cf6'}
+                          key={`cell-${status}-${index}`}
+                          fill={STATUS_COLORS[status]?.hex || "#8b5cf6"}
                         />
                       ))}
                     </Pie>
@@ -313,23 +318,24 @@ function Dashboard() {
             )}
           </div>
         </div>
-      </div>
 
       {/* Insights Section */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
         {/* Conversion Funnel */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6">
           <h2 className="text-xl font-semibold mb-4">
-            <FiChartBar /> Conversion Funnel
+            Conversion Funnel
           </h2>
           <div className="space-y-4">
             <div className="flex items-center justify-between p-3 bg-zinc-800/50 rounded-xl">
-              <span className="text-zinc-400">Applications</span>
-              <span className="font-medium text-white">{summary.applied_jobs}</span>
+              <span className="text-zinc-400">Total Applications</span>
+              <span className="font-medium text-white">{summary.total_jobs}</span>
             </div>
             <div className="flex items-center justify-between p-3 bg-zinc-800/50 rounded-xl">
-              <span className="text-zinc-400">Interviews</span>
-              <span className="font-medium text-white">{summary.interview_jobs}</span>
+              <span className="text-zinc-400">Reached Interview</span>
+              <span className="font-medium text-white">
+                {summary.reached_interview ?? summary.interview_jobs}
+              </span>
             </div>
             <div className="flex items-center justify-between p-3 bg-zinc-800/50 rounded-xl">
               <span className="text-zinc-400">Offers</span>
@@ -347,6 +353,12 @@ function Dashboard() {
               <span className="text-zinc-400">Application → Offer</span>
               <span className="font-medium text-white">{rates.application_to_offer}%</span>
             </div>
+            {rates.avg_days_to_interview !== null && rates.avg_days_to_interview !== undefined && (
+              <div className="flex items-center justify-between p-3 bg-zinc-800/50 rounded-xl">
+                <span className="text-zinc-400">Avg. Days to Interview</span>
+                <span className="font-medium text-white">{rates.avg_days_to_interview} days</span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -386,6 +398,53 @@ function Dashboard() {
           )}
         </div>
       </div>
+
+      {/* Upcoming Interviews */}
+      {upcoming_interviews.length > 0 && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 mb-8">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-xl font-semibold flex items-center gap-2">
+              <FiCalendar className="text-violet-400" /> Upcoming Interviews
+            </h2>
+            <span className="text-sm text-zinc-400">
+              {upcoming_interviews.length} scheduled
+            </span>
+          </div>
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {upcoming_interviews.map((interview) => (
+              <div
+                key={interview.id}
+                className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4 flex flex-col justify-between gap-3"
+              >
+                <div>
+                  <p className="font-semibold text-white">{interview.company}</p>
+                  <p className="text-sm text-zinc-400">{interview.role}</p>
+                  <p className="text-xs text-violet-300 mt-2">
+                    {new Date(interview.interview_at).toLocaleString()}
+                  </p>
+                  {interview.location && (
+                    <p className="text-xs text-zinc-500 mt-0.5">{interview.location}</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await downloadJobIcs(interview.id, `interview-${interview.id}.ics`);
+                      toast.success("Calendar invite downloaded");
+                    } catch {
+                      toast.error("Could not download calendar invite");
+                    }
+                  }}
+                  className="self-start px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-200 transition"
+                >
+                  Add to Calendar (.ics)
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Monthly Trends */}
       <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6">
@@ -436,8 +495,9 @@ function Dashboard() {
           <p className="text-center text-zinc-500 py-8">No monthly data available</p>
         )}
       </div>
+      </div>
 
-    </MainLayout >
+    </MainLayout>
     // </div >
   );
 }

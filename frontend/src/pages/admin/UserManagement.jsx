@@ -4,8 +4,7 @@ import {
   FaUserEdit,
   FaTrash,
   FaSearch,
-  FaEllipsisV,
-  FaCheck,
+  FaTimes,
 } from "react-icons/fa";
 import api from "../../lib/api";
 import toast from "react-hot-toast";
@@ -31,7 +30,7 @@ function UserManagement() {
     try {
       const res = await api.get("/admin/user-roles");
       setRoles(res.data.data ?? []);
-    } catch (err) {
+    } catch {
       toast.error("Failed to load roles");
     }
   }, []);
@@ -64,9 +63,11 @@ function UserManagement() {
   }, [search, roleFilter, fetchUsers]);
 
   useEffect(() => {
-    fetchRoles();
-    fetchUsers();
-  }, [fetchRoles, fetchUsers]);
+    const t = setTimeout(() => {
+      fetchRoles();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [fetchRoles]);
 
   const openCreate = () => {
     setEditing(null);

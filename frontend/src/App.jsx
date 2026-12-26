@@ -10,13 +10,17 @@ import Jobs from "./pages/Jobs";
 import InterviewPrep from "./pages/InterviewPrep";
 import Profile from "./pages/Profile";
 import RoleManagement from "./pages/admin/RoleManagement";
-import UserManagement from "./pages/admin/UserManagement";
+import Users from "./pages/admin/Users";
 import PermissionManagement from "./pages/admin/PermissionManagement";
 import AdminDashboard from "./pages/admin/Dashboard";
 import ResumeAnalyzer from "./pages/ResumeAnalyzer";
 import AnswerEvaluator from "./pages/AnswerEvaluator";
 import MockInterview from "./pages/MockInterview";
+import CoverLetterGenerator from "./pages/CoverLetterGenerator";
+import Settings from "./pages/Settings";
 import Notifications from "./pages/Notifications";
+import ForgotPassword from "./pages/ForgotPassword";
+import ResetPassword from "./pages/ResetPassword";
 import ProtectedRoute from "./components/ProtectedRoute";
 
 /**
@@ -37,6 +41,8 @@ function App() {
             <Route path="/" element={<HomeRoute />} />
             <Route path="/login" element={<Login />} />
             <Route path="/register" element={<Register />} />
+            <Route path="/forgot-password" element={<ForgotPassword />} />
+            <Route path="/password-reset/:token" element={<ResetPassword />} />
 
             <Route
               path="/dashboard"
@@ -71,7 +77,7 @@ function App() {
               }
             />
 
-            // AI Features
+            {/* AI Features */}
             <Route
               path="/resume-analyzer"
               element={
@@ -97,10 +103,18 @@ function App() {
               }
             />
             <Route
-              path="/notifications"
+              path="/cover-letters"
               element={
                 <ProtectedRoute>
-                  <Notifications />
+                  <CoverLetterGenerator />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/settings"
+              element={
+                <ProtectedRoute>
+                  <Settings />
                 </ProtectedRoute>
               }
             />
@@ -113,41 +127,20 @@ function App() {
               }
             />
 
-            // Admin Routes
+            {/* Admin Routes */}
             <Route
               path="/admin"
               element={
                 <ProtectedRoute requireAdmin>
-                  {/* Admin layout - could be expanded later */}
                   <Outlet />
                 </ProtectedRoute>
               }
             >
               <Route index element={<Navigate to="/admin/dashboard" replace />} />
-              <Route
-                path="dashboard"
-                element={
-                  <AdminDashboard />
-                }
-              />
-              <Route
-                path="users"
-                element={
-                  <UserManagement />
-                }
-              />
-              <Route
-                path="permissions"
-                element={
-                  <PermissionManagement />
-                }
-              />
-              <Route
-                path="roles"
-                element={
-                  <RoleManagement />
-                }
-              />
+              <Route path="dashboard" element={<AdminDashboard />} />
+              <Route path="users" element={<Users />} />
+              <Route path="permissions" element={<PermissionManagement />} />
+              <Route path="roles" element={<RoleManagement />} />
             </Route>
 
             {/* Catch-all */}

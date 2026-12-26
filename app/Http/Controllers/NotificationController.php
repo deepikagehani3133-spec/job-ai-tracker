@@ -12,6 +12,13 @@ class NotificationController extends Controller
         return response()->json(['data' => $request->user()->notifications()->latest()->paginate(20)]);
     }
 
+    public function unreadCount(Request $request): JsonResponse
+    {
+        return response()->json([
+            'unread_count' => $request->user()->unreadNotifications()->count(),
+        ]);
+    }
+
     public function markRead(Request $request, string $notification): JsonResponse
     {
         $item = $request->user()->notifications()->whereKey($notification)->firstOrFail();
