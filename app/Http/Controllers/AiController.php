@@ -7,15 +7,18 @@ use App\Models\MockInterview;
 use App\Models\ResumeAnalysis;
 use App\Models\TrackedJob;
 use App\Services\AiGateway;
+use App\Services\ResumeParser;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use RuntimeException;
-use ZipArchive;
 
 class AiController extends Controller
 {
-    public function __construct(private readonly AiGateway $ai) {}
+    public function __construct(
+        private readonly AiGateway $ai,
+        private readonly ResumeParser $parser,
+    ) {}
 
     // --- Resume Analyses ----------------------------------------------------
 
@@ -60,12 +63,13 @@ class AiController extends Controller
 
         $targetRole = $data['target_role'] ?? 'the target role';
         $prompt = "Analyze this resume for '{$targetRole}'. {$jobContext}"
-            ."Return JSON only with integer score (0-100), summary, strengths (array), gaps (array), "
-            ."recommendations (array), and keyword_matches (array of matched skills/keywords).\n"
+            ."Return a JSON object with keys: score (integer 0-100), summary (string), "
+            ."strengths (string array), gaps (string array), recommendations (string array), "
+            ."and keyword_matches (string array).\n"
             ."Resume:\n{$data['resume_text']}";
 
         try {
-            $analysis = $this->ai->json($prompt);
+            $analysis = $this->ai->json($prompt, ['score', 'summary', 'strengths', 'gaps', 'recommendations']);
         } catch (RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 503);
         }
@@ -86,26 +90,22 @@ class AiController extends Controller
     public function extractResumeText(Request $request): JsonResponse
     {
         $request->validate([
-            'file' => ['required', 'file', 'max:5120', 'mimes:txt,md,docx,pdf'],
+            'file' => ['required', 'file', 'max:5120', 'mimes:txt,md,doc,docx,pdf'],
         ]);
 
         $file = $request->file('file');
         $ext = strtolower($file->getClientOriginalExtension());
-        $path = $file->getRealPath();
 
-        $text = match ($ext) {
-            'txt', 'md' => (string) file_get_contents($path),
-            'docx' => $this->extractDocxText($path),
-            'pdf' => $this->extractSimplePdfText($path),
-            default => '',
-        };
-
-        $text = trim(preg_replace('/[ \t]+/', ' ', $text) ?? $text);
+        try {
+            $text = $this->parser->parse($file->getRealPath(), $ext);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
 
         if (mb_strlen($text) < 40) {
             return response()->json([
                 'message' => $ext === 'pdf'
-                    ? 'Could not extract readable text from this PDF (it may be scanned or compressed). Please upload a .docx/.txt file or paste your resume text directly.'
+                    ? 'Could not extract readable text from this PDF (it may be scanned/image-only). Please upload a text-based PDF/DOCX or paste your resume text.'
                     : 'Could not extract enough readable text from the uploaded file.',
             ], 422);
         }
@@ -114,6 +114,7 @@ class AiController extends Controller
             'text' => mb_substr($text, 0, 50000),
             'filename' => $file->getClientOriginalName(),
             'characters' => mb_strlen($text),
+            'parser' => $ext === 'pdf' ? 'smalot/pdfparser' : ($ext === 'txt' || $ext === 'md' ? 'plain' : 'phpoffice/phpword'),
         ]);
     }
 
@@ -146,9 +147,10 @@ class AiController extends Controller
 
         try {
             $feedback = $this->ai->json(
-                "Evaluate this interview answer. Return JSON only with integer score (0-100), summary, "
-                ."strengths (array), improvements (array), and improved_answer. "
-                ."Question: {$data['question']} Answer: {$data['answer']}"
+                "Evaluate this interview answer. Return a JSON object with keys: score (integer 0-100), "
+                ."summary (string), strengths (string array), improvements (string array), and improved_answer (string). "
+                ."Question: {$data['question']} Answer: {$data['answer']}",
+                ['score', 'summary', 'strengths', 'improvements']
             );
         } catch (RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 503);
@@ -195,7 +197,8 @@ class AiController extends Controller
         try {
             $result = $this->ai->json(
                 "Create a {$data['difficulty']} mock interview for a {$data['target_role']}. "
-                .'Return JSON only: {"questions":[five concise questions]}.'
+                .'Return a JSON object: {"questions":[five concise interview questions]}.',
+                ['questions']
             );
         } catch (RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 503);
@@ -228,9 +231,10 @@ class AiController extends Controller
         try {
             $result = $this->ai->json(
                 "You are interviewing a candidate for '{$mockInterview->target_role}' ({$mockInterview->difficulty}). "
-                ."Given the question and their answer, return JSON only: "
+                ."Given the question and their answer, return a JSON object: "
                 .'{"follow_up":"one sharp concise follow-up question","hint":"brief one-sentence tip"}. '
-                ."Question: {$data['question']} Answer: {$data['answer']}"
+                ."Question: {$data['question']} Answer: {$data['answer']}",
+                ['follow_up']
             );
         } catch (RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 503);
@@ -250,10 +254,11 @@ class AiController extends Controller
 
         try {
             $evaluation = $this->ai->json(
-                'Evaluate this mock interview. Return JSON only with overall_score (0-100), summary, '
-                .'strengths (array), improvements (array), and improved_answer. '
+                'Evaluate this mock interview. Return a JSON object with keys: overall_score (0-100), summary, '
+                .'strengths (string array), improvements (string array), and improved_answer (string). '
                 .'Questions: '.json_encode($mockInterview->questions)
-                .' Answers: '.json_encode($data['answers'])
+                .' Answers: '.json_encode($data['answers']),
+                ['overall_score', 'summary', 'strengths', 'improvements']
             );
         } catch (RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 503);
@@ -277,53 +282,28 @@ class AiController extends Controller
         return response()->json([], 204);
     }
 
-    // --- File Text Helpers --------------------------------------------------
+    // --- Voice AI Transcription (Groq Whisper) ------------------------------
 
-    private function extractDocxText(string $path): string
+    public function transcribeAudio(Request $request): JsonResponse
     {
-        if (! class_exists(ZipArchive::class)) {
-            return '';
+        $request->validate([
+            'audio' => ['required', 'file', 'max:15360', 'mimes:webm,mp3,wav,m4a,ogg,mp4,mpeg,flac'],
+        ]);
+
+        $file = $request->file('audio');
+
+        try {
+            $transcript = $this->ai->transcribe(
+                $file->getRealPath(),
+                $file->getClientOriginalName() ?: 'recording.webm'
+            );
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 503);
         }
 
-        $zip = new ZipArchive;
-        if ($zip->open($path) !== true) {
-            return '';
-        }
-
-        $xml = $zip->getFromName('word/document.xml');
-        $zip->close();
-
-        if (! is_string($xml) || $xml === '') {
-            return '';
-        }
-
-        $xml = str_replace(['</w:p>', '</w:tr>'], "\n", $xml);
-        return html_entity_decode(strip_tags($xml), ENT_QUOTES | ENT_XML1, 'UTF-8');
-    }
-
-    private function extractSimplePdfText(string $path): string
-    {
-        $raw = @file_get_contents($path);
-        if (! is_string($raw) || $raw === '') {
-            return '';
-        }
-
-        $chunks = [];
-        if (preg_match_all('/\(([^()]{3,})\)\s*Tj/s', $raw, $matches)) {
-            $chunks = array_merge($chunks, $matches[1]);
-        }
-
-        if (preg_match_all('/stream\r?\n(.*?)\r?\nendstream/s', $raw, $streams)) {
-            foreach ($streams[1] as $stream) {
-                $decoded = @gzuncompress($stream);
-                if (is_string($decoded) && preg_match_all('/\(([^()]{2,})\)\s*Tj/s', $decoded, $m)) {
-                    $chunks = array_merge($chunks, $m[1]);
-                }
-            }
-        }
-
-        $text = implode(' ', $chunks);
-        $text = preg_replace('/[^\P{C}\n\r\t]+/u', ' ', $text) ?? $text;
-        return trim($text);
+        return response()->json([
+            'text' => $transcript,
+            'model' => config('services.groq.whisper_model', 'whisper-large-v3-turbo'),
+        ]);
     }
 }

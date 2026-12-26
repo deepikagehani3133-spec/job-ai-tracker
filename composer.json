@@ -9,8 +9,13 @@
         "php": "^8.2",
         "illuminate/http": "*",
         "laravel/framework": "^12.0",
+        "laravel/reverb": "^1.15",
         "laravel/sanctum": "^4.3",
-        "laravel/tinker": "^2.10.1"
+        "laravel/tinker": "^2.10.1",
+        "phpoffice/phpword": "^1.4",
+        "predis/predis": "^3.8",
+        "sentry/sentry-laravel": "^4.32",
+        "smalot/pdfparser": "^2.15"
     },
     "require-dev": {
         "fakerphp/faker": "^1.23",

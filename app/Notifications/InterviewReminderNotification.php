@@ -4,6 +4,7 @@ namespace App\Notifications;
 
 use App\Models\TrackedJob;
 use Illuminate\Bus\Queueable;
+use Illuminate\Notifications\Messages\BroadcastMessage;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
@@ -19,7 +20,13 @@ class InterviewReminderNotification extends Notification
             ->where('key', 'email_notifications')
             ->value('value') ?? true);
 
-        return $sendEmail ? ['database', 'mail'] : ['database'];
+        $channels = $sendEmail ? ['database', 'mail'] : ['database'];
+
+        if (config('broadcasting.default') === 'reverb' && filled(config('broadcasting.connections.reverb.key'))) {
+            $channels[] = 'broadcast';
+        }
+
+        return $channels;
     }
 
     public function toDatabase(mixed $notifiable): array
@@ -33,6 +40,11 @@ class InterviewReminderNotification extends Notification
             'job_id' => $this->job->id,
             'url' => '/jobs',
         ];
+    }
+
+    public function toBroadcast(mixed $notifiable): BroadcastMessage
+    {
+        return new BroadcastMessage($this->toDatabase($notifiable));
     }
 
     public function toMail(mixed $notifiable): MailMessage

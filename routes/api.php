@@ -62,6 +62,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/mock-interviews/{mockInterview}/follow-up', [AiController::class, 'followUpQuestion']);
         Route::post('/mock-interviews/{mockInterview}/submit', [AiController::class, 'submitMockInterview']);
         Route::post('/cover-letters', [CoverLetterController::class, 'store']);
+        Route::post('/ai/transcribe', [AiController::class, 'transcribeAudio']);
     });
 
     // Settings & notifications

@@ -2,48 +2,40 @@
 
 namespace App\Console\Commands;
 
+use App\Jobs\SendInterviewReminderJob;
 use App\Models\TrackedJob;
-use App\Notifications\InterviewReminderNotification;
 use Illuminate\Console\Command;
 
 class SendInterviewReminders extends Command
 {
-    protected $signature = 'interviews:send-reminders {--hours=24 : Lookahead window in hours}';
+    protected $signature = 'interviews:send-reminders
+        {--hours=24 : Lookahead window in hours}
+        {--sync : Run immediately instead of dispatching to the queue}';
 
-    protected $description = 'Send reminder notifications for upcoming scheduled interviews.';
+    protected $description = 'Queue reminder notifications for upcoming scheduled interviews.';
 
     public function handle(): int
     {
         $hours = max(1, (int) $this->option('hours'));
+        $sync = (bool) $this->option('sync');
         $now = now();
         $cutoff = $now->copy()->addHours($hours);
 
-        $jobs = TrackedJob::with('user')
+        $jobs = TrackedJob::query()
             ->whereNull('archived_at')
             ->whereBetween('interview_at', [$now, $cutoff])
-            ->get();
-
-        $sent = 0;
+            ->get(['id']);
 
         foreach ($jobs as $job) {
-            $user = $job->user;
-            if (! $user) {
-                continue;
+            if ($sync) {
+                SendInterviewReminderJob::dispatchSync($job->id);
+            } else {
+                SendInterviewReminderJob::dispatch($job->id);
             }
-
-            $enabled = $user->settings()
-                ->where('key', 'interview_reminders')
-                ->value('value');
-
-            if ($enabled === false || $enabled === 'false' || $enabled === 0) {
-                continue;
-            }
-
-            $user->notify(new InterviewReminderNotification($job));
-            $sent++;
         }
 
-        $this->info("Sent {$sent} interview reminder(s).");
+        $mode = $sync ? 'Sent' : 'Queued';
+        $this->info("{$mode} {$jobs->count()} interview reminder(s).");
 
         return self::SUCCESS;
     }

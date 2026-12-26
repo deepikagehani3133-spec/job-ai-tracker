@@ -19,6 +19,7 @@ import {
   FaLightbulb,
   FaMicrophone,
   FaStop,
+  FaVolumeUp,
   FaHistory,
   FaTrash,
 } from "react-icons/fa";
@@ -27,6 +28,8 @@ function MockInterview() {
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const recognitionRef = useRef(null);
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
 
   const [step, setStep] = useState(1); // 1: setup, 2: interview, 3: results
   const [targetRole, setTargetRole] = useState(searchParams.get("role") || "");
@@ -42,8 +45,10 @@ function MockInterview() {
   const [interviewId, setInterviewId] = useState(null);
   const [history, setHistory] = useState([]);
 
-  // Voice dictation & AI follow-up
+  // Voice dictation (Web Speech API), Whisper audio recording, & AI follow-up
   const [isListening, setIsListening] = useState(false);
+  const [isRecordingWhisper, setIsRecordingWhisper] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
   const [followUp, setFollowUp] = useState(null);
   const [loadingFollowUp, setLoadingFollowUp] = useState(false);
 
@@ -58,8 +63,80 @@ function MockInterview() {
     return () => {
       active = false;
       recognitionRef.current?.stop();
+      if (mediaRecorderRef.current?.state === "recording") {
+        mediaRecorderRef.current.stop();
+      }
+      window.speechSynthesis?.cancel();
     };
   }, []);
+
+  const readQuestionAloud = () => {
+    const text = questions[currentQuestionIndex];
+    if (!text || !("speechSynthesis" in window)) {
+      toast.error("Speech synthesis is not supported in this browser.");
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = 0.98;
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const toggleWhisperRecording = async () => {
+    if (isRecordingWhisper) {
+      mediaRecorderRef.current?.stop();
+      setIsRecordingWhisper(false);
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      toast.error("Audio recording is not supported in this browser.");
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) audioChunksRef.current.push(event.data);
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((track) => track.stop());
+        const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+        if (blob.size === 0) return;
+
+        setIsTranscribing(true);
+        try {
+          const formData = new FormData();
+          formData.append("audio", blob, "answer.webm");
+          const res = await api.post("/ai/transcribe", formData, {
+            headers: { "Content-Type": "multipart/form-data" },
+          });
+          const transcript = res.data?.text?.trim();
+          if (transcript) {
+            setCurrentAnswer((prev) => `${prev}${prev ? " " : ""}${transcript}`);
+            toast.success("Transcribed with Groq Whisper!");
+          } else {
+            toast.error("No speech detected in recording.");
+          }
+        } catch (err) {
+          toast.error(err.message || "Transcription failed.");
+        } finally {
+          setIsTranscribing(false);
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setIsRecordingWhisper(true);
+      toast.success("Recording... click Stop to transcribe with Whisper.");
+    } catch {
+      toast.error("Microphone permission denied.");
+    }
+  };
 
   const toggleVoiceInput = () => {
     const SpeechRecognition =
@@ -109,6 +186,11 @@ function MockInterview() {
       recognitionRef.current?.stop();
       setIsListening(false);
     }
+    if (isRecordingWhisper && mediaRecorderRef.current?.state === "recording") {
+      mediaRecorderRef.current.stop();
+      setIsRecordingWhisper(false);
+    }
+    window.speechSynthesis?.cancel();
   };
 
   const startInterview = async () => {
@@ -384,11 +466,21 @@ function MockInterview() {
                     <FaEdit />
                   </div>
                   <div className="flex-1">
-                    <h3 className="font-semibold text-white text-lg mb-2">
-                      {questions[currentQuestionIndex] || "Loading question..."}
-                    </h3>
+                    <div className="flex items-start justify-between gap-3">
+                      <h3 className="font-semibold text-white text-lg mb-2">
+                        {questions[currentQuestionIndex] || "Loading question..."}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={readQuestionAloud}
+                        className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs flex items-center gap-1.5 shrink-0 transition"
+                        title="Read question aloud"
+                      >
+                        <FaVolumeUp /> Listen
+                      </button>
+                    </div>
                     <p className="text-zinc-400 text-sm">
-                      Type or click Dictate to speak your answer.
+                      Type, dictate live, or record with Groq Whisper AI transcription.
                     </p>
                   </div>
                 </div>
@@ -398,18 +490,36 @@ function MockInterview() {
                     <label className="text-sm font-medium text-zinc-400">
                       Your Answer
                     </label>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={toggleWhisperRecording}
+                        disabled={isTranscribing || isListening}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 transition disabled:opacity-50 ${
+                          isRecordingWhisper
+                            ? "bg-red-500/20 text-red-300 border border-red-500/40"
+                            : "bg-violet-500/20 hover:bg-violet-500/30 border border-violet-500/40 text-violet-200"
+                        }`}
+                      >
+                        {isRecordingWhisper ? <FaStop /> : <FaMicrophone />}
+                        {isTranscribing
+                          ? "Transcribing..."
+                          : isRecordingWhisper
+                            ? "Stop & Transcribe"
+                            : "Whisper AI"}
+                      </button>
                       <button
                         type="button"
                         onClick={toggleVoiceInput}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 transition ${
+                        disabled={isRecordingWhisper || isTranscribing}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 transition disabled:opacity-50 ${
                           isListening
                             ? "bg-red-500/20 text-red-300 border border-red-500/40"
                             : "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
                         }`}
                       >
                         {isListening ? <FaStop /> : <FaMicrophone />}
-                        {isListening ? "Stop Dictation" : "Voice Dictate"}
+                        {isListening ? "Stop Dictation" : "Live Dictate"}
                       </button>
                       <button
                         type="button"

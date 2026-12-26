@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import {
     FaBriefcase,
@@ -22,6 +22,7 @@ import {
 import { useAuth } from "../context/AuthContext";
 import api from "../lib/api";
 import { queryKeys } from "../lib/queryClient";
+import { getEcho, disconnectEcho } from "../lib/echo";
 import { Avatar, Modal, Button } from "../components/ui";
 
 function MainLayout({ children }) {
@@ -32,6 +33,7 @@ function MainLayout({ children }) {
     const [logoutOpen, setLogoutOpen] = useState(false);
     const [loggingOut, setLoggingOut] = useState(false);
 
+    const qc = useQueryClient();
     const isAdmin = user?.role?.slug === "admin";
 
     const unreadQuery = useQuery({
@@ -44,6 +46,26 @@ function MainLayout({ children }) {
         refetchInterval: 60_000,
     });
     const notificationCount = unreadQuery.data ?? 0;
+
+    // Subscribe to real-time Reverb notifications when configured.
+    useEffect(() => {
+        if (!user?.id) return;
+        const echo = getEcho();
+        if (!echo) return;
+
+        const channelName = `App.Models.User.${user.id}`;
+        echo.private(channelName).notification((notification) => {
+            qc.invalidateQueries({ queryKey: queryKeys.notifications.unreadCount() });
+            qc.invalidateQueries({ queryKey: queryKeys.notifications.all });
+            if (notification?.title) {
+                toast(notification.title, { icon: "🔔" });
+            }
+        });
+
+        return () => {
+            echo.leave(channelName);
+        };
+    }, [user?.id, qc]);
 
     const baseNavItems = [
         { to: "/dashboard", label: "Dashboard", icon: <FaChartBar /> },
@@ -109,6 +131,7 @@ function MainLayout({ children }) {
     const confirmLogout = async () => {
         setLoggingOut(true);
         try {
+            disconnectEcho();
             await logout();
             toast.success("Logged out successfully 👋");
             navigate("/login", { replace: true });
