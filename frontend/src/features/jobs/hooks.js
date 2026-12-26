@@ -1,118 +1,170 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import {
-    fetchJobs,
-    fetchJobsMeta,
-    createJob as apiCreate,
-    updateJob as apiUpdate,
-    deleteJob as apiDelete,
-    archiveJob as apiArchive,
-    restoreJob as apiRestore,
-    bulkDeleteJobs as apiBulkDelete,
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { queryKeys } from "../../lib/queryClient";
+import {
+  fetchJobs,
+  fetchJobsMeta,
+  createJob as apiCreate,
+  updateJob as apiUpdate,
+  deleteJob as apiDelete,
+  archiveJob as apiArchive,
+  restoreJob as apiRestore,
+  bulkDeleteJobs as apiBulkDelete,
 } from "./api";
 
 /**
- * useJobs — list jobs with debounced search, status filter, and pagination.
- * @param {object} initialFilters
+ * @typedef {Object} JobFilters
+ * @property {string} q
+ * @property {string} status
+ * @property {boolean} only_archived
+ * @property {number} per_page
+ * @property {number} page
+ */
+
+/**
+ * useJobs — cached, paginated jobs list powered by TanStack Query.
+ * @param {Partial<JobFilters>} [initialFilters]
  */
 export function useJobs(initialFilters = {}) {
-    const [filters, setFilters] = useState({
-        q: "",
-        status: "All",
-        only_archived: false,
-        per_page: 15,
-        page: 1,
-        ...initialFilters,
-    });
-    const [jobs, setJobs] = useState([]);
-    const [meta, setMeta] = useState({ current_page: 1, last_page: 1, total: 0 });
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState(null);
+  const [filters, setFilters] = useState(
+    /** @type {JobFilters} */ ({
+      q: "",
+      status: "All",
+      only_archived: false,
+      per_page: 15,
+      page: 1,
+      ...initialFilters,
+    })
+  );
 
-    const load = useCallback(async () => {
-        setLoading(true);
-        setError(null);
-        try {
-            const params = {
-                page: filters.page,
-                per_page: filters.per_page,
-            };
-            if (filters.q?.trim()) params.q = filters.q.trim();
-            if (filters.status && filters.status !== "All") params.status = filters.status;
-            if (filters.only_archived) params.only_archived = 1;
+  /** @type {Record<string, unknown>} */
+  const params = {
+    page: filters.page,
+    per_page: filters.per_page,
+  };
+  if (filters.q?.trim()) params.q = filters.q.trim();
+  if (filters.status && filters.status !== "All") params.status = filters.status;
+  if (filters.only_archived) params.only_archived = 1;
 
-            const res = await fetchJobs(params);
-            setJobs(res.data ?? []);
-            setMeta({
-                current_page: res.meta?.current_page ?? res.current_page ?? 1,
-                last_page: res.meta?.last_page ?? res.last_page ?? 1,
-                total: res.meta?.total ?? res.total ?? 0,
-            });
-        } catch (err) {
-            setError(err);
-        } finally {
-            setLoading(false);
-        }
-    }, [filters.q, filters.status, filters.only_archived, filters.per_page, filters.page]);
+  const query = useQuery({
+    queryKey: queryKeys.jobs.list(params),
+    queryFn: () => fetchJobs(params),
+    placeholderData: keepPreviousData,
+  });
 
-    useEffect(() => {
-        const t = setTimeout(load, 300);
-        return () => clearTimeout(t);
-    }, [load]);
+  const res = query.data;
+  const jobs = res?.data ?? [];
+  const meta = {
+    current_page: res?.meta?.current_page ?? res?.current_page ?? 1,
+    last_page: res?.meta?.last_page ?? res?.last_page ?? 1,
+    total: res?.meta?.total ?? res?.total ?? 0,
+  };
 
-    return {
-        jobs,
-        meta,
-        loading,
-        error,
-        filters,
-        setFilters,
-        reload: load,
-    };
+  return {
+    jobs,
+    meta,
+    loading: query.isLoading,
+    fetching: query.isFetching,
+    error: query.error,
+    filters,
+    setFilters,
+    reload: query.refetch,
+  };
 }
 
 /**
- * useJobsMeta — list of statuses (driven by backend, never hardcoded).
+ * useJobsMeta — cached job status metadata from `/api/jobs/meta`.
+ * @returns {import("../../types/api").JobMetaStatus[]}
  */
 export function useJobsMeta() {
-    const [statuses, setStatuses] = useState([]);
-    useEffect(() => {
-        let alive = true;
-        fetchJobsMeta()
-            .then((r) => alive && setStatuses(r.statuses ?? []))
-            .catch(() => alive && setStatuses([]));
-        return () => {
-            alive = false;
-        };
-    }, []);
-    return statuses;
+  const query = useQuery({
+    queryKey: queryKeys.jobs.meta(),
+    queryFn: fetchJobsMeta,
+    staleTime: 10 * 60_000,
+  });
+
+  return query.data?.statuses ?? [];
 }
 
 /**
- * useJobMutations — single hook exposing all job mutations with loading
- * and error state per action.
+ * useJobMutations — TanStack Query mutations with automatic cache invalidation.
  */
 export function useJobMutations() {
-    const [state, setState] = useState({ loading: false, error: null });
+  const qc = useQueryClient();
 
-    const wrap = useCallback(async (fn) => {
-        setState({ loading: true, error: null });
-        try {
-            const result = await fn();
-            setState({ loading: false, error: null });
-            return result;
-        } catch (err) {
-            setState({ loading: false, error: err });
-            throw err;
-        }
-    }, []);
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: queryKeys.jobs.all });
+    qc.invalidateQueries({ queryKey: queryKeys.analytics() });
+    qc.invalidateQueries({ queryKey: queryKeys.notifications.unreadCount() });
+  };
 
-    return {
-        ...state,
-        create: (payload) => wrap(() => apiCreate(payload)),
-        update: (id, payload) => wrap(() => apiUpdate(id, payload)),
-        remove: (id) => wrap(() => apiDelete(id)),
-        archive: (id) => wrap(() => apiArchive(id)),
-        restore: (id) => wrap(() => apiRestore(id)),
-        bulkDelete: (ids) => wrap(() => apiBulkDelete(ids)),
-    };
+  const createMutation = useMutation({
+    mutationFn: apiCreate,
+    onSuccess: invalidate,
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: (/** @type {{ id: number, payload: Partial<import("../../types/api").TrackedJob> }} */ { id, payload }) =>
+      apiUpdate(id, payload),
+    onSuccess: invalidate,
+  });
+
+  const removeMutation = useMutation({
+    mutationFn: apiDelete,
+    onSuccess: invalidate,
+  });
+
+  const archiveMutation = useMutation({
+    mutationFn: apiArchive,
+    onSuccess: invalidate,
+  });
+
+  const restoreMutation = useMutation({
+    mutationFn: apiRestore,
+    onSuccess: invalidate,
+  });
+
+  const bulkDeleteMutation = useMutation({
+    mutationFn: apiBulkDelete,
+    onSuccess: invalidate,
+  });
+
+  const loading =
+    createMutation.isPending ||
+    updateMutation.isPending ||
+    removeMutation.isPending ||
+    archiveMutation.isPending ||
+    restoreMutation.isPending ||
+    bulkDeleteMutation.isPending;
+
+  return {
+    loading,
+    error:
+      createMutation.error ||
+      updateMutation.error ||
+      removeMutation.error ||
+      archiveMutation.error ||
+      restoreMutation.error ||
+      bulkDeleteMutation.error,
+    /** @param {Partial<import("../../types/api").TrackedJob>} payload */
+    create: (payload) => createMutation.mutateAsync(payload),
+    /**
+     * @param {number} id
+     * @param {Partial<import("../../types/api").TrackedJob>} payload
+     */
+    update: (id, payload) => updateMutation.mutateAsync({ id, payload }),
+    /** @param {number} id */
+    remove: (id) => removeMutation.mutateAsync(id),
+    /** @param {number} id */
+    archive: (id) => archiveMutation.mutateAsync(id),
+    /** @param {number} id */
+    restore: (id) => restoreMutation.mutateAsync(id),
+    /** @param {number[]} ids */
+    bulkDelete: (ids) => bulkDeleteMutation.mutateAsync(ids),
+  };
 }

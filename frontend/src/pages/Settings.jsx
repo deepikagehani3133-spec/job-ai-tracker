@@ -1,9 +1,18 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import MainLayout from "../layouts/MainLayout";
 import api from "../lib/api";
+import { queryKeys } from "../lib/queryClient";
 import toast from "react-hot-toast";
 import { Card, Button } from "../components/ui";
 import { FaCog, FaBell, FaPalette, FaSave } from "react-icons/fa";
+
+const DEFAULT_SETTINGS = {
+  theme: "system",
+  email_notifications: true,
+  interview_reminders: true,
+  weekly_digest: true,
+};
 
 function Toggle({ label, description, checked, onChange }) {
   return (
@@ -23,47 +32,38 @@ function Toggle({ label, description, checked, onChange }) {
 }
 
 export default function Settings() {
-  const [settings, setSettings] = useState({
-    theme: "system",
-    email_notifications: true,
-    interview_reminders: true,
-    weekly_digest: true,
+  const qc = useQueryClient();
+  const [draft, setDraft] = useState(null);
+
+  const settingsQuery = useQuery({
+    queryKey: queryKeys.settings(),
+    queryFn: async () => {
+      const res = await api.get("/settings");
+      return { ...DEFAULT_SETTINGS, ...(res.data.data ?? {}) };
+    },
   });
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    api
-      .get("/settings")
-      .then((res) => {
-        if (active && res.data.data) {
-          setSettings((prev) => ({ ...prev, ...res.data.data }));
-        }
-      })
-      .catch(() => {
-        if (active) toast.error("Could not load settings.");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const handleSave = async (e) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      const res = await api.put("/settings", settings);
-      setSettings((prev) => ({ ...prev, ...(res.data.data ?? {}) }));
+  const saveMutation = useMutation({
+    mutationFn: async (payload) => {
+      const res = await api.put("/settings", payload);
+      return { ...DEFAULT_SETTINGS, ...(res.data.data ?? {}) };
+    },
+    onSuccess: (updated) => {
+      qc.setQueryData(queryKeys.settings(), updated);
+      setDraft(null);
       toast.success("Settings saved");
-    } catch (err) {
-      toast.error(err.message || "Failed to save settings");
-    } finally {
-      setSaving(false);
-    }
+    },
+    onError: (err) => {
+      toast.error(err?.message || "Failed to save settings");
+    },
+  });
+
+  const settings = draft ?? settingsQuery.data ?? DEFAULT_SETTINGS;
+  const setField = (key, value) => setDraft({ ...settings, [key]: value });
+
+  const handleSave = (e) => {
+    e.preventDefault();
+    saveMutation.mutate(settings);
   };
 
   return (
@@ -78,7 +78,7 @@ export default function Settings() {
           </p>
         </div>
 
-        {loading ? (
+        {settingsQuery.isLoading ? (
           <div className="text-zinc-500 py-12 text-center">Loading settings...</div>
         ) : (
           <form onSubmit={handleSave} className="space-y-6">
@@ -92,9 +92,7 @@ export default function Settings() {
                 </label>
                 <select
                   value={settings.theme}
-                  onChange={(e) =>
-                    setSettings((s) => ({ ...s, theme: e.target.value }))
-                  }
+                  onChange={(e) => setField("theme", e.target.value)}
                   className="w-full md:w-64 bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:border-violet-500 outline-none"
                 >
                   <option value="system">System default</option>
@@ -113,31 +111,25 @@ export default function Settings() {
                   label="Email notifications"
                   description="Receive updates when job application statuses change or reminders trigger."
                   checked={settings.email_notifications}
-                  onChange={(v) =>
-                    setSettings((s) => ({ ...s, email_notifications: v }))
-                  }
+                  onChange={(v) => setField("email_notifications", v)}
                 />
                 <Toggle
                   label="Interview reminders"
                   description="Get notified 24 hours before any scheduled interview."
                   checked={settings.interview_reminders}
-                  onChange={(v) =>
-                    setSettings((s) => ({ ...s, interview_reminders: v }))
-                  }
+                  onChange={(v) => setField("interview_reminders", v)}
                 />
                 <Toggle
                   label="Weekly digest"
                   description="Summary of applications sent, responses, and upcoming interviews."
                   checked={settings.weekly_digest}
-                  onChange={(v) =>
-                    setSettings((s) => ({ ...s, weekly_digest: v }))
-                  }
+                  onChange={(v) => setField("weekly_digest", v)}
                 />
               </div>
             </Card>
 
             <div className="flex justify-end">
-              <Button type="submit" loading={saving}>
+              <Button type="submit" loading={saveMutation.isPending}>
                 <FaSave /> Save Settings
               </Button>
             </div>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   BarChart,
   Bar,
@@ -15,6 +15,7 @@ import {
 } from "recharts";
 import MainLayout from "../layouts/MainLayout";
 import api from "../lib/api";
+import { queryKeys } from "../lib/queryClient";
 import {
   FiTrendingUp,
   FiPieChart,
@@ -38,40 +39,19 @@ const STATUS_COLORS = {
 };
 
 function Dashboard() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-
-  const fetchData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
+  const {
+    data,
+    isLoading: loading,
+    error: queryError,
+    refetch: fetchData,
+  } = useQuery({
+    queryKey: queryKeys.analytics(),
+    queryFn: async () => {
       const response = await api.get("/analytics");
-      setData(response.data);
-    } catch (err) {
-      setError(err.message || "Failed to load analytics");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    api
-      .get("/analytics")
-      .then((response) => {
-        if (active) setData(response.data);
-      })
-      .catch((err) => {
-        if (active) setError(err.message || "Failed to load analytics");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+      return response.data;
+    },
+  });
+  const error = queryError ? queryError.message || "Failed to load analytics" : null;
 
   if (loading) {
     return (
@@ -95,7 +75,7 @@ function Dashboard() {
               {/* <CiAnalytics /> Dashboard */}
             </h1>
             <button
-              onClick={fetchData}
+              onClick={() => fetchData()}
               className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700"
             >
               Refresh
@@ -145,7 +125,7 @@ function Dashboard() {
             Dashboard
           </h1>
           <button
-            onClick={fetchData}
+            onClick={() => fetchData()}
             className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-sm"
           >
             <FiRefreshCcw /> Refresh

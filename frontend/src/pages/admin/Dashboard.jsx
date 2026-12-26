@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   BarChart,
   Bar,
@@ -11,6 +11,7 @@ import {
   Cell,
 } from "recharts";
 import api from "../../lib/api";
+import { queryKeys } from "../../lib/queryClient";
 import toast from "react-hot-toast";
 import MainLayout from "../../layouts/MainLayout";
 import {
@@ -25,70 +26,43 @@ import {
 const PIE_COLORS = ["#8b5cf6", "#06b6d4", "#f59e0b", "#10b981", "#ef4444", "#a78bfa", "#22d3ee"];
 
 function AdminDashboard() {
-  const [stats, setStats] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [jobsByStatus, setJobsByStatus] = useState([]);
-  const [roleDistribution, setRoleDistribution] = useState([]);
-  const [recentJobs, setRecentJobs] = useState([]);
+  const {
+    data: stats,
+    isLoading: loading,
+    error: queryError,
+    refetch: fetchStats,
+  } = useQuery({
+    queryKey: queryKeys.adminDashboard(),
+    queryFn: async () => {
+      try {
+        const response = await api.get("/admin/dashboard");
+        return response.data;
+      } catch (err) {
+        toast.error("Could not load dashboard data");
+        throw err;
+      }
+    },
+  });
 
-  const applyStats = useCallback((data) => {
-    setStats(data);
-    if (data.jobs_by_status) {
-      setJobsByStatus(
-        Object.entries(data.jobs_by_status).map(([status, count]) => ({
-          name: status.replace("_", " ").toUpperCase(),
-          value: count,
-        }))
-      );
-    }
-    if (data.role_distribution) {
-      setRoleDistribution(
-        data.role_distribution.map((role) => ({
-          name: role.role,
-          value: role.count,
-        }))
-      );
-    }
-    if (data.recent_jobs) {
-      setRecentJobs(data.recent_jobs);
-    }
-  }, []);
+  const error = queryError
+    ? queryError.message || "Failed to load dashboard statistics"
+    : null;
 
-  const fetchStats = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await api.get("/admin/dashboard");
-      applyStats(response.data);
-    } catch (err) {
-      setError(err.message || "Failed to load dashboard statistics");
-      toast.error("Could not load dashboard data");
-    } finally {
-      setLoading(false);
-    }
-  }, [applyStats]);
+  const jobsByStatus = stats?.jobs_by_status
+    ? Object.entries(stats.jobs_by_status).map(([status, count]) => ({
+        name: status.replace("_", " ").toUpperCase(),
+        value: count,
+      }))
+    : [];
 
-  useEffect(() => {
-    let active = true;
-    api
-      .get("/admin/dashboard")
-      .then((response) => {
-        if (active) applyStats(response.data);
-      })
-      .catch((err) => {
-        if (active) {
-          setError(err.message || "Failed to load dashboard statistics");
-          toast.error("Could not load dashboard data");
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [applyStats]);
+  const roleDistribution = stats?.role_distribution
+    ? stats.role_distribution.map((role) => ({
+        name: role.role,
+        value: role.count,
+      }))
+    : [];
+
+  const recentJobs = stats?.recent_jobs ?? [];
 
   if (loading) {
     return (

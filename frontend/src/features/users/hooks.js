@@ -1,83 +1,113 @@
-import { useCallback, useEffect, useState } from "react";
 import {
-    fetchUsers,
-    fetchRoles,
-    updateUser,
-    deleteUser,
-    restoreUser,
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { queryKeys } from "../../lib/queryClient";
+import {
+  fetchUsers,
+  fetchRoles,
+  updateUser,
+  deleteUser,
+  restoreUser,
 } from "./api";
 
+/**
+ * @typedef {Object} UserFilters
+ * @property {string} [q]
+ * @property {string | number} [role_id]
+ * @property {string | boolean} [is_active]
+ * @property {number} [per_page]
+ * @property {number} [page]
+ */
+
+/**
+ * useUsers — cached admin users list powered by TanStack Query.
+ * @param {UserFilters} [filters]
+ */
 export function useUsers(filters = {}) {
-    const { q, role_id, is_active, per_page, page } = filters;
-    const [state, setState] = useState({
-        users: [],
-        meta: { current_page: 1, last_page: 1, total: 0 },
-        loading: false,
-        error: null,
-    });
+  /** @type {Record<string, unknown>} */
+  const params = {};
+  if (filters.q) params.q = filters.q;
+  if (filters.role_id) params.role_id = filters.role_id;
+  if (filters.is_active !== "" && filters.is_active !== undefined) {
+    params.is_active = filters.is_active;
+  }
+  if (filters.per_page) params.per_page = filters.per_page;
+  if (filters.page) params.page = filters.page;
 
-    const load = useCallback(async () => {
-        setState((s) => ({ ...s, loading: true, error: null }));
-        try {
-            const params = {};
-            if (q) params.q = q;
-            if (role_id) params.role_id = role_id;
-            if (is_active !== "" && is_active !== undefined) params.is_active = is_active;
-            if (per_page) params.per_page = per_page;
-            if (page) params.page = page;
+  const query = useQuery({
+    queryKey: queryKeys.users.list(params),
+    queryFn: () => fetchUsers(params),
+    placeholderData: keepPreviousData,
+  });
 
-            const res = await fetchUsers(params);
-            setState({
-                users: res.data ?? [],
-                meta: {
-                    current_page: res.meta?.current_page ?? res.current_page ?? 1,
-                    last_page: res.meta?.last_page ?? res.last_page ?? 1,
-                    total: res.meta?.total ?? res.total ?? 0,
-                },
-                loading: false,
-                error: null,
-            });
-        } catch (err) {
-            setState((s) => ({ ...s, loading: false, error: err }));
-        }
-    }, [q, role_id, is_active, per_page, page]);
+  const res = query.data;
 
-    useEffect(() => {
-        const t = setTimeout(load, 200);
-        return () => clearTimeout(t);
-    }, [load]);
-
-    return { ...state, reload: load };
+  return {
+    users: res?.data ?? [],
+    meta: {
+      current_page: res?.meta?.current_page ?? res?.current_page ?? 1,
+      last_page: res?.meta?.last_page ?? res?.last_page ?? 1,
+      total: res?.meta?.total ?? res?.total ?? 0,
+    },
+    loading: query.isLoading,
+    fetching: query.isFetching,
+    error: query.error,
+    reload: query.refetch,
+  };
 }
 
+/**
+ * @returns {import("../../types/api").Role[]}
+ */
 export function useUserRoles() {
-    const [roles, setRoles] = useState([]);
-    useEffect(() => {
-        let alive = true;
-        fetchRoles()
-            .then((r) => alive && setRoles(r))
-            .catch(() => alive && setRoles([]));
-        return () => {
-            alive = false;
-        };
-    }, []);
-    return roles;
+  const query = useQuery({
+    queryKey: queryKeys.users.roles(),
+    queryFn: fetchRoles,
+    staleTime: 10 * 60_000,
+  });
+
+  return query.data ?? [];
 }
 
+/**
+ * useUserMutations — TanStack Query mutations with cache invalidation.
+ */
 export function useUserMutations() {
-    const [loading, setLoading] = useState(false);
-    const wrap = async (fn) => {
-        setLoading(true);
-        try {
-            return await fn();
-        } finally {
-            setLoading(false);
-        }
-    };
-    return {
-        loading,
-        update: (id, payload) => wrap(() => updateUser(id, payload)),
-        remove: (id) => wrap(() => deleteUser(id)),
-        restore: (id) => wrap(() => restoreUser(id)),
-    };
+  const qc = useQueryClient();
+  const invalidate = () => qc.invalidateQueries({ queryKey: queryKeys.users.all });
+
+  const updateMutation = useMutation({
+    mutationFn: (/** @type {{ id: number, payload: Record<string, unknown> }} */ { id, payload }) =>
+      updateUser(id, payload),
+    onSuccess: invalidate,
+  });
+
+  const removeMutation = useMutation({
+    mutationFn: deleteUser,
+    onSuccess: invalidate,
+  });
+
+  const restoreMutation = useMutation({
+    mutationFn: restoreUser,
+    onSuccess: invalidate,
+  });
+
+  return {
+    loading:
+      updateMutation.isPending ||
+      removeMutation.isPending ||
+      restoreMutation.isPending,
+    /**
+     * @param {number} id
+     * @param {Record<string, unknown>} payload
+     */
+    update: (id, payload) => updateMutation.mutateAsync({ id, payload }),
+    /** @param {number} id */
+    remove: (id) => removeMutation.mutateAsync(id),
+    /** @param {number} id */
+    restore: (id) => restoreMutation.mutateAsync(id),
+  };
 }

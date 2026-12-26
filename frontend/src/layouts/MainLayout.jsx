@@ -1,5 +1,6 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import {
     FaBriefcase,
@@ -20,6 +21,7 @@ import {
 } from "react-icons/fa";
 import { useAuth } from "../context/AuthContext";
 import api from "../lib/api";
+import { queryKeys } from "../lib/queryClient";
 import { Avatar, Modal, Button } from "../components/ui";
 
 function MainLayout({ children }) {
@@ -29,31 +31,19 @@ function MainLayout({ children }) {
     const [isSidebarOpen, setIsSidebarOpen] = useState(false);
     const [logoutOpen, setLogoutOpen] = useState(false);
     const [loggingOut, setLoggingOut] = useState(false);
-    const [notificationCount, setNotificationCount] = useState(0);
 
     const isAdmin = user?.role?.slug === "admin";
 
-    // Fetch notification count on mount and periodically
-    useEffect(() => {
-        if (!user) return;
-
-        let active = true;
-        const loadCount = async () => {
-            try {
-                const response = await api.get("/notifications/unread-count");
-                if (active) setNotificationCount(response.data.unread_count ?? 0);
-            } catch (error) {
-                console.warn("Could not load notification count:", error.message);
-            }
-        };
-
-        loadCount();
-        const interval = setInterval(loadCount, 60000);
-        return () => {
-            active = false;
-            clearInterval(interval);
-        };
-    }, [user]);
+    const unreadQuery = useQuery({
+        queryKey: queryKeys.notifications.unreadCount(),
+        queryFn: async () => {
+            const response = await api.get("/notifications/unread-count");
+            return response.data.unread_count ?? 0;
+        },
+        enabled: Boolean(user),
+        refetchInterval: 60_000,
+    });
+    const notificationCount = unreadQuery.data ?? 0;
 
     const baseNavItems = [
         { to: "/dashboard", label: "Dashboard", icon: <FaChartBar /> },

@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "strict": false,
+    "noImplicitAny": false
+  },
+  "include": [
+    "src/vite-env.d.ts",
+    "src/types/**/*.js",
+    "src/lib/queryClient.js",
+    "src/lib/schemas.js",
+    "src/features/jobs/api.js",
+    "src/features/users/api.js",
+    "src/features/jobs/hooks.js",
+    "src/features/users/hooks.js"
+  ]
+}
